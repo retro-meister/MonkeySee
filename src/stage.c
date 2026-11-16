@@ -5,7 +5,6 @@
 #include <string.h>
 
 #include "bytes.h"
-#include "lz.h"
 #include "game.h"
 
 #define FILE_LOOP_START 0x00

@@ -10,10 +10,8 @@ add_executable(monkeysee
     src/card.c
     src/replay.c
     src/iso.c
-    src/lz.c
     src/stage.c
-    src/gekko.c
-    src/gamemath.c
+    src/mathutil.c
 )
 
 if(MSVC)
