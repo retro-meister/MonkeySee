@@ -10,6 +10,7 @@
 
 #define SIM_READY_FRAMES 23
 #define SIM_MAX_STOBJS 128
+#define SIM_MAX_GOALS 8
 #define SIM_MAX_BANANAS 256
 
 enum {
@@ -106,7 +107,22 @@ typedef struct {
     int collectable;
 } Banana;
 
-enum { STOBJ_BUMPER, STOBJ_JAMABAR, STOBJ_GOAL };
+enum { STOBJ_BUMPER, STOBJ_JAMABAR, STOBJ_GOAL_TAPE, STOBJ_GOAL_BAG };
+
+typedef struct {
+    Vec pos;
+    Vec dir;
+    Vec vel;
+    uint32_t flags;
+    float length;
+} TapeNode;
+
+typedef struct {
+    float floor_y;
+    float end_y;
+    float target_y;
+    TapeNode nodes[8];
+} GoalTape;
 
 typedef struct {
     int type;
@@ -121,6 +137,9 @@ typedef struct {
     Vec prev_position;
     Vec local_pos;
     Vec local_vel;
+    int rotate_yxz;
+    S16Vec goal_rot;
+    int tape;
 } Stobj;
 
 typedef struct {
@@ -136,6 +155,7 @@ typedef struct {
     Vec world_down;
     int stobj_count;
     Stobj stobjs[SIM_MAX_STOBJS];
+    GoalTape tapes[SIM_MAX_GOALS];
     int banana_count;
     Banana bananas[SIM_MAX_BANANAS];
 } Sim;
@@ -162,6 +182,7 @@ void physball_to_group(const Sim *sim, PhysBall *b, int group);
 void collide_ball_with_stage(const Sim *sim, PhysBall *b);
 void collide_ball_with_plane(const Sim *sim, PhysBall *b, const ColiPlane *plane);
 void collide_ball_with_jamabar(const Sim *sim, PhysBall *b, Stobj *o);
+int moving_spheres_touch(Vec prev, Vec pos, Vec other_prev, Vec other_pos, float radius, float other_radius);
 int raycast_stage_down(const Sim *sim, Vec pos, Vec *hit, Vec *normal);
 int ball_fell_out(const Sim *sim, const Ball *ball);
 

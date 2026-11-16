@@ -152,10 +152,14 @@ typedef struct {
     StageGroup *groups;
     ModelBound bumper_model;
     ModelBound jamabar_model;
+    ModelBound goal_model;
+    ModelBound goal_tape_model;
+    ModelBound goal_bag_model;
 } Stage;
 
 const char *stage_load(Iso *iso, int stage_id, Stage *stage);
 void stage_free(Stage *stage);
 const char *stage_load_models(Iso *iso, Stage *stage);
+const char *stage_load_goal_models(Iso *iso, Stage *stage);
 
 #endif

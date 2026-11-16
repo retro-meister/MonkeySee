@@ -295,6 +295,89 @@ static void collide_cylinder(const Sim *sim, PhysBall *b, const StageCylinder *c
     collide_ball_with_plane(sim, b, &plane);
 }
 
+int moving_spheres_touch(Vec prev, Vec pos, Vec other_prev, Vec other_pos, float radius, float other_radius)
+{
+    float x = prev.x - other_prev.x, y = prev.y - other_prev.y, z = prev.z - other_prev.z;
+    float dx = (pos.x - other_pos.x) - x, dy = (pos.y - other_pos.y) - y, dz = (pos.z - other_pos.z) - z;
+    float a = (dx * dx + dy * dy) + dz * dz;
+    if (a == 0.0f) return 0;
+    float reach = radius + other_radius;
+    float b = (x * dx + y * dy) + z * dz;
+    float c = ((x * x + y * y) + z * z) - reach * reach;
+    if (0.0f > b * b - a * c) return 0;
+    if (0.0f >= c) return 1;
+    if (0.0f >= ((a + b) + b) + c) return 1;
+    if (0.0f <= b) return 0;
+    if (-b >= a) return 0;
+    return 1;
+}
+
+static void collide_arch_point(const Sim *sim, PhysBall *b, const Mtx *m, Vec p, Vec prev, Vec c, float thickness)
+{
+    if (!moving_spheres_touch(prev, p, c, c, b->radius, thickness)) return;
+    Vec n = {prev.x - c.x, prev.y - c.y, prev.z - c.z};
+    vec_normalize_len(sim->mu, &n);
+    ColiPlane plane;
+    plane.normal = mtx_tf_vec(m, n);
+    c.x += n.x * thickness;
+    c.y += n.y * thickness;
+    c.z += n.z * thickness;
+    plane.point = mtx_tf_point(m, c);
+    collide_ball_with_plane(sim, b, &plane);
+}
+
+static void collide_arch_ring(const Sim *sim, PhysBall *b, Vec center, float radius, float thickness, S16Vec rot)
+{
+    float outer = (radius + thickness) + b->radius;
+    float inner = (radius - thickness) - b->radius;
+    float dist = vec_len(sim->mu, (Vec){b->pos.x - center.x, b->pos.y - center.y, b->pos.z - center.z});
+    if (dist > outer || dist < inner) return;
+    Mtx m = object_mtx(sim, center, rot);
+    Vec p = mtx_rigid_inv_tf_point(&m, b->pos);
+    Vec prev = mtx_rigid_inv_tf_point(&m, b->prev_pos);
+    Vec c = {p.x + prev.x, p.y + prev.y, 0.0f};
+    vec_set_len(sim->mu, &c, radius);
+    collide_arch_point(sim, b, &m, p, prev, c, thickness);
+}
+
+static void collide_arch_inside(const Sim *sim, PhysBall *b, Vec center, float radius, float thickness, S16Vec rot)
+{
+    const MathUtil *mu = sim->mu;
+    float reach = (radius + thickness) + b->radius;
+    if (vec_len(mu, (Vec){b->pos.x - center.x, b->pos.y - center.y, b->pos.z - center.z}) > reach) return;
+    Mtx m = object_mtx(sim, center, rot);
+    Vec p = mtx_rigid_inv_tf_point(&m, b->pos);
+    Vec prev = mtx_rigid_inv_tf_point(&m, b->prev_pos);
+    Vec c = {(float)((double)(p.x + prev.x) * 0.5), (float)((double)(p.y + prev.y) * 0.5), 0.0f};
+    if (c.y < -0.5f) c.y = -0.5f;
+    float len = mu_sqrt(mu, sum_sq2(c.x, c.y));
+    if (len > radius) {
+        float k = radius / len;
+        c.x *= k;
+        c.y *= k;
+        c.z *= k;
+    }
+    collide_arch_point(sim, b, &m, p, prev, c, thickness);
+}
+
+static void collide_goal(const Sim *sim, PhysBall *b, const StageGoal *g)
+{
+    const ModelBound *model = &sim->stage->goal_model;
+    Mtx m = object_mtx(sim, g->pos, g->rot);
+    Vec center = mtx_tf_point(&m, model->center);
+    if (vec_len(sim->mu, (Vec){center.x - b->pos.x, center.y - b->pos.y, center.z - b->pos.z}) > model->radius) return;
+    Vec arch = mtx_tf_point(&m, (Vec){0.0f, 3.2f, 0.0f});
+    Vec down = mtx_tf_vec(&m, (Vec){0.0f, -1.0f, 0.0f});
+    Vec d = {b->pos.x - arch.x, b->pos.y - arch.y, b->pos.z - arch.z};
+    vec_normalize_len(sim->mu, &d);
+    if (!((double)vec_dot(down, d) > 0.7732404444)) collide_arch_ring(sim, b, arch, 2.25f, 0.1f, g->rot);
+    collide_arch_inside(sim, b, arch, 2.25f, 0.1f, g->rot);
+    StageCylinder post = {mtx_tf_point(&m, (Vec){1.1f, 0.75f, 0.0f}), 0.2f, 1.5f, g->rot};
+    collide_cylinder(sim, b, &post);
+    post.pos = mtx_tf_point(&m, (Vec){-1.1f, 0.75f, 0.0f});
+    collide_cylinder(sim, b, &post);
+}
+
 void physball_to_group(const Sim *sim, PhysBall *b, int group)
 {
     if (b->group > 0) {
@@ -349,6 +432,7 @@ void collide_ball_with_stage(const Sim *sim, PhysBall *b)
         for (int i = 0; i < g->cone_count; i++) collide_cone(sim, b, &g->cones[i]);
         for (int i = 0; i < g->sphere_count; i++) collide_sphere(sim, b, &g->spheres[i]);
         for (int i = 0; i < g->cylinder_count; i++) collide_cylinder(sim, b, &g->cylinders[i]);
+        for (int i = 0; i < g->goal_count; i++) collide_goal(sim, b, &g->goals[i]);
     }
     if (b->group != 0) physball_to_group(sim, b, 0);
 }

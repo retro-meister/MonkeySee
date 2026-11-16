@@ -498,10 +498,13 @@ const char *stage_load(Iso *iso, int stage_id, Stage *stage)
     Reader r = {data, size, 0};
     err = parse_stage(&r, stage);
     free(data);
-    int objects = 0;
-    for (int i = 0; !err && i < stage->group_count; i++)
+    int objects = 0, goals = 0;
+    for (int i = 0; !err && i < stage->group_count; i++) {
         objects += stage->groups[i].bumper_count + stage->groups[i].jamabar_count;
+        goals += stage->groups[i].goal_count;
+    }
     if (!err && stage->game == GAME_SMB1 && objects) err = stage_load_models(iso, stage);
+    if (!err && stage->game == GAME_SMB1 && goals) err = stage_load_goal_models(iso, stage);
     if (err) stage_free(stage);
     return err;
 }

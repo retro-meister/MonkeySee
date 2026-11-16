@@ -74,6 +74,7 @@ static inline float vec_dot(Vec a, Vec b)
 
 Vec vec_cross(Vec a, Vec b);
 float vec_len(const MathUtil *mu, Vec v);
+void vec_set_len(const MathUtil *mu, Vec *v, float len);
 float vec_normalize_len(const MathUtil *mu, Vec *v);
 void vec_normalize_sdk(Vec *v);
 float vec_dot_normalized(const MathUtil *mu, Vec a, Vec b);

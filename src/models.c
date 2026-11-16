@@ -10,6 +10,9 @@
 #define SMB1_BG_COUNT 28
 #define SMB1_COMMON_BUMPER 0x51
 #define SMB1_COMMON_JAMABAR 0x53
+#define SMB1_COMMON_GOAL_BAG 0x20
+#define SMB1_NL_GOAL 4
+#define SMB1_NL_GOAL_TAPE 14
 
 typedef struct {
     uint8_t *data;
@@ -66,6 +69,19 @@ static int gma_find(const Gma *gma, const char *name, int last, ModelBound *boun
     return found;
 }
 
+static int nl_model(const Gma *nl, int index, ModelBound *bound)
+{
+    const uint8_t *d = nl->data;
+    size_t n = nl->size;
+    if (!d || 8 + 4 * (size_t)index > n) return 0;
+    uint32_t offset = be32(d + 4 + 4 * (size_t)index);
+    if ((size_t)offset + 24 > n) return 0;
+    const uint8_t *m = d + offset;
+    bound->center = (Vec){bef32(m + 8), bef32(m + 12), bef32(m + 16)};
+    bound->radius = bef32(m + 20);
+    return 1;
+}
+
 static const char *background_name(Iso *iso, int stage_id, char *name, size_t name_size)
 {
     name[0] = '\0';
@@ -88,6 +104,18 @@ static const char *background_name(Iso *iso, int stage_id, char *name, size_t na
     }
     free(dol);
     return NULL;
+}
+
+const char *stage_load_goal_models(Iso *iso, Stage *stage)
+{
+    Gma nl, common;
+    gma_load(iso, "/test/init/common_p.lz", 1, &nl);
+    gma_load(iso, "/test/init/common.gma.lz", 1, &common);
+    int ok = nl_model(&nl, SMB1_NL_GOAL, &stage->goal_model) && nl_model(&nl, SMB1_NL_GOAL_TAPE, &stage->goal_tape_model) &&
+             gma_model(&common, SMB1_COMMON_GOAL_BAG, &stage->goal_bag_model);
+    free(nl.data);
+    free(common.data);
+    return ok ? NULL : "goal models not found on disc";
 }
 
 const char *stage_load_models(Iso *iso, Stage *stage)

@@ -244,6 +244,19 @@ float vec_normalize_len(const MathUtil *mu, Vec *v)
     return fmuls_round_once(r, sq);
 }
 
+void vec_set_len(const MathUtil *mu, Vec *v, float len)
+{
+    float sq = vec_sq_len(*v);
+    if (!(sq > 0.0f)) {
+        v->x = v->y = v->z = 0.0f;
+        return;
+    }
+    float scale = fmuls_round_once(approx_rsqrt(mu->game, sq), len);
+    v->x *= scale;
+    v->y *= scale;
+    v->z *= scale;
+}
+
 void vec_normalize_sdk(Vec *v)
 {
     float sq = fmadds(v->z, v->z, v->x * v->x) + v->y * v->y;
