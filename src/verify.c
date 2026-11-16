@@ -30,39 +30,44 @@ static int8_t encode_hardest_speed(float speed)
     return (int8_t)v;
 }
 
+int verify_frame(const Ball *b, const ReplayFrame *f, float recon[3], Mismatch *mismatch)
+{
+    float pos[3] = {b->pos.x, b->pos.y, b->pos.z};
+    float normal[3] = {b->contact_normal.x, b->contact_normal.y, b->contact_normal.z};
+    int16_t delta[3], rot[3] = {b->rot_x, b->rot_y, b->rot_z};
+    int8_t contact[3], hardest = encode_hardest_speed(b->hardest_speed);
+    int same = (b->flags & VERIFY_FLAGS) == (f->ball_flags & VERIFY_FLAGS) && hardest == f->hardest_speed;
+    for (int k = 0; k < 3; k++) {
+        delta[k] = encode_delta(pos[k], recon[k]);
+        contact[k] = encode_normal(normal[k]);
+        same &= delta[k] == f->dpos[k] && rot[k] == f->rot[k] && contact[k] == f->contact_normal[k];
+    }
+    if (!same) {
+        for (int k = 0; k < 3; k++) {
+            mismatch->sim_delta[k] = delta[k];
+            mismatch->sim_rot[k] = rot[k];
+            mismatch->sim_contact_normal[k] = contact[k];
+        }
+        mismatch->sim_hardest_speed = hardest;
+        mismatch->sim_flags = b->flags;
+        return 0;
+    }
+    for (int k = 0; k < 3; k++) recon[k] = recon[k] + POSITION_STEP * (float)f->dpos[k];
+    return 1;
+}
+
 const char *verify_replay(Sim *sim, const Replay *r, int *verified, Mismatch *mismatch)
 {
+    *verified = 0;
     float recon[3] = {r->start[0], r->start[1], r->start[2]};
     const char *err = sim_ready(sim, r->stage_timer - r->frame_count);
     if (err) return err;
     for (int i = 0; i < r->frame_count; i++) {
         const ReplayFrame *f = &r->frames[i];
         sim_step(sim, f->tilt_x, f->tilt_z);
-        const Ball *b = &sim->recorded;
-        float pos[3] = {b->pos.x, b->pos.y, b->pos.z};
-        float normal[3] = {b->contact_normal.x, b->contact_normal.y, b->contact_normal.z};
-        int16_t delta[3], rot[3] = {b->rot_x, b->rot_y, b->rot_z};
-        int8_t contact[3], hardest = encode_hardest_speed(b->hardest_speed);
-        int same = (b->flags & VERIFY_FLAGS) == (f->ball_flags & VERIFY_FLAGS) && hardest == f->hardest_speed;
-        for (int k = 0; k < 3; k++) {
-            delta[k] = encode_delta(pos[k], recon[k]);
-            contact[k] = encode_normal(normal[k]);
-            same &= delta[k] == f->dpos[k] && rot[k] == f->rot[k] && contact[k] == f->contact_normal[k];
-        }
-        if (!same) {
-            mismatch->frame = i;
-            for (int k = 0; k < 3; k++) {
-                mismatch->sim_delta[k] = delta[k];
-                mismatch->sim_rot[k] = rot[k];
-                mismatch->sim_contact_normal[k] = contact[k];
-            }
-            mismatch->sim_hardest_speed = hardest;
-            mismatch->sim_flags = b->flags;
-            *verified = i;
-            return NULL;
-        }
-        for (int k = 0; k < 3; k++) recon[k] = recon[k] + POSITION_STEP * (float)f->dpos[k];
+        mismatch->frame = i;
+        if (!verify_frame(&sim->recorded, f, recon, mismatch)) break;
+        *verified = i + 1;
     }
-    *verified = r->frame_count;
     return NULL;
 }

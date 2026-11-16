@@ -9,6 +9,7 @@
 #include "sim.h"
 #include "stage.h"
 #include "verify.h"
+#include "recover.h"
 
 enum { EXIT_OK = 0, EXIT_ERROR = 1, EXIT_USAGE = 2, EXIT_DESYNC = 3 };
 
@@ -22,7 +23,11 @@ static void usage(FILE *out)
             "  dump <card>    print every decoded field of every replay (for debugging)\n"
             "  stage <iso> <stage-id>    summarise a stage's data\n"
             "  verify <iso> <card> <replay>    re-simulate a replay and check it frame by frame\n"
-            "                                  (replay = index from list, or a unique label)\n");
+            "  recover <iso> <card> <replay>   write verified SMB1 inputs as CSV to stdout\n"
+            "                                  (replay = index from list, or a unique label)\n"
+            "\n"
+            "Recovered axes are effective values from -60 to 60.\n"
+            "Ambiguous and ignored inputs have blank stick axes in the CSV.\n");
 }
 
 static int cmd_stage(const char *iso_path, const char *id_text)
@@ -223,7 +228,43 @@ static int select_replay(const Replay *replays, int count, const char *selector)
     return -1;
 }
 
-static int verify_one(const char *iso_path, const Replay *r)
+static void print_mismatch(FILE *out, const Replay *r, const Mismatch *m)
+{
+    const ReplayFrame *f = &r->frames[m->frame];
+    fprintf(out, "frame %d differs:\n", m->frame);
+    fprintf(out, "  position delta  sim %d %d %d  replay %d %d %d\n", m->sim_delta[0], m->sim_delta[1],
+            m->sim_delta[2], f->dpos[0], f->dpos[1], f->dpos[2]);
+    fprintf(out, "  rotation        sim %d %d %d  replay %d %d %d\n", m->sim_rot[0], m->sim_rot[1], m->sim_rot[2],
+            f->rot[0], f->rot[1], f->rot[2]);
+    fprintf(out, "  contact normal  sim %d %d %d  replay %d %d %d\n", m->sim_contact_normal[0],
+            m->sim_contact_normal[1], m->sim_contact_normal[2], f->contact_normal[0], f->contact_normal[1],
+            f->contact_normal[2]);
+    fprintf(out, "  hardest speed   sim %d  replay %d\n", m->sim_hardest_speed, f->hardest_speed);
+    fprintf(out, "  ball flags      sim %08x  replay %08x\n", m->sim_flags, f->ball_flags);
+}
+
+static int write_inputs(const RecoveredFrame *frames, int count)
+{
+    printf("frame,camera_yaw,stick_x,stick_y,candidates,input_applied,tilt_x,tilt_z\n");
+    int unique = 0, ambiguous = 0, ignored = 0;
+    for (int i = 0; i < count; i++) {
+        const RecoveredFrame *f = &frames[i];
+        printf("%d,%d,", i, f->camera_yaw);
+        if (f->input_applied && f->candidates == 1) {
+            printf("%d,%d,", f->stick.x, f->stick.y);
+            unique++;
+        } else {
+            printf(",,");
+            if (f->input_applied) ambiguous++;
+            else ignored++;
+        }
+        printf("%d,%d,%d,%d\n", f->candidates, f->input_applied, f->tilt.x, f->tilt.z);
+    }
+    fprintf(stderr, "inputs: %d unique, %d ambiguous, %d ignored\n", unique, ambiguous, ignored);
+    return fflush(stdout) == 0 && !ferror(stdout);
+}
+
+static int run_replay(const char *iso_path, const Replay *r, int recover)
 {
     Iso iso;
     const char *err = iso_open(iso_path, &iso);
@@ -245,40 +286,48 @@ static int verify_one(const char *iso_path, const Replay *r)
     Sim sim;
     Mismatch m;
     int verified = 0;
+    RecoveredFrame *inputs = NULL;
     err = sim_init(&sim, &mu, &stage);
-    if (!err) err = verify_replay(&sim, r, &verified, &m);
+    if (!err && recover) {
+        inputs = calloc(r->frame_count ? (size_t)r->frame_count : 1, sizeof *inputs);
+        if (!inputs) err = "out of memory";
+    }
+    if (!err) {
+        if (recover) err = recover_replay(&sim, r, inputs, &verified, &m);
+        else err = verify_replay(&sim, r, &verified, &m);
+    }
     if (err) {
         fprintf(stderr, "monkeysee: %s\n", err);
     } else {
-        printf("%s: %d/%d frames verified\n", r->label, verified, r->frame_count);
+        FILE *out = recover ? stderr : stdout;
+        fprintf(out, "%s: %d/%d frames %s\n", r->label, verified, r->frame_count,
+                recover ? "recovered and verified" : "verified");
         code = EXIT_OK;
         if (verified < r->frame_count) {
-            const ReplayFrame *f = &r->frames[m.frame];
-            printf("frame %d differs:\n", m.frame);
-            printf("  position delta  sim %d %d %d  replay %d %d %d\n", m.sim_delta[0], m.sim_delta[1],
-                   m.sim_delta[2], f->dpos[0], f->dpos[1], f->dpos[2]);
-            printf("  rotation        sim %d %d %d  replay %d %d %d\n", m.sim_rot[0], m.sim_rot[1], m.sim_rot[2],
-                   f->rot[0], f->rot[1], f->rot[2]);
-            printf("  contact normal  sim %d %d %d  replay %d %d %d\n", m.sim_contact_normal[0],
-                   m.sim_contact_normal[1], m.sim_contact_normal[2], f->contact_normal[0], f->contact_normal[1],
-                   f->contact_normal[2]);
-            printf("  hardest speed   sim %d  replay %d\n", m.sim_hardest_speed, f->hardest_speed);
-            printf("  ball flags      sim %08x  replay %08x\n", m.sim_flags, f->ball_flags);
+            if (recover && !inputs[verified].candidates)
+                fprintf(out, "frame %d: recorded tilt does not match %s\n", verified,
+                        inputs[verified].input_applied ? "any stick input" : "the ignored-input update");
+            else print_mismatch(out, r, &m);
             code = EXIT_DESYNC;
         }
+        if (recover && !write_inputs(inputs, verified)) {
+            fprintf(stderr, "monkeysee: cannot write input CSV\n");
+            code = EXIT_ERROR;
+        }
     }
+    free(inputs);
     sim_free(&sim);
     stage_free(&stage);
     return code;
 }
 
-static int cmd_verify(const char *iso_path, const char *card_path, const char *selector)
+static int cmd_simulate(const char *iso_path, const char *card_path, const char *selector, int recover)
 {
     Replay *replays;
     int count = load_replays(card_path, &replays);
     if (count < 0) return EXIT_ERROR;
     int index = select_replay(replays, count, selector);
-    int code = index < 0 ? EXIT_USAGE : verify_one(iso_path, &replays[index]);
+    int code = index < 0 ? EXIT_USAGE : run_replay(iso_path, &replays[index], recover);
     free_replays(replays, count);
     return code;
 }
@@ -292,7 +341,8 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "list") == 0 && argc == 3) return cmd_list(argv[2]);
     if (strcmp(argv[1], "dump") == 0 && argc == 3) return cmd_dump(argv[2]);
     if (strcmp(argv[1], "stage") == 0 && argc == 4) return cmd_stage(argv[2], argv[3]);
-    if (strcmp(argv[1], "verify") == 0 && argc == 5) return cmd_verify(argv[2], argv[3], argv[4]);
+    if (strcmp(argv[1], "verify") == 0 && argc == 5) return cmd_simulate(argv[2], argv[3], argv[4], 0);
+    if (strcmp(argv[1], "recover") == 0 && argc == 5) return cmd_simulate(argv[2], argv[3], argv[4], 1);
 
     usage(stderr);
     return EXIT_USAGE;
