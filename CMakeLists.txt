@@ -21,6 +21,7 @@ add_executable(monkeysee
     src/sim_camera.c
     src/verify.c
     src/recover.c
+    src/input.c
 )
 
 if(MSVC)

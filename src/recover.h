@@ -2,16 +2,7 @@
 #define MONKEYSEE_RECOVER_H
 
 #include "verify.h"
-
-typedef struct {
-    int8_t x;
-    int8_t y;
-} StickInput;
-
-typedef struct {
-    int16_t x;
-    int16_t z;
-} Tilt;
+#include "input.h"
 
 typedef struct {
     int16_t camera_yaw;
@@ -21,9 +12,10 @@ typedef struct {
     int input_applied;
 } RecoveredFrame;
 
-Tilt stick_tilt(const MathUtil *mu, int16_t camera_yaw, Tilt previous, StickInput stick);
 int recover_sticks(const MathUtil *mu, int16_t camera_yaw, Tilt previous, Tilt recorded,
                    StickInput *candidates, int capacity);
+int recover_sticks_smb2(const MathUtil *mu, int16_t camera_yaw, Vec up, Tilt recorded, uint16_t tilt_z_mask,
+                        StickInput *candidates, int capacity);
 const char *recover_replay(Sim *sim, const Replay *replay, RecoveredFrame *frames, int *recovered,
                            Mismatch *mismatch);
 
