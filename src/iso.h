@@ -17,5 +17,8 @@ typedef struct {
 const char *iso_open(const char *path, Iso *iso);
 void iso_close(Iso *iso);
 const char *iso_read_file(Iso *iso, const char *path, uint8_t **data, size_t *size);
+const char *iso_read_dol(Iso *iso, uint8_t **data, size_t *size);
+int iso_game(const Iso *iso);
+const uint8_t *dol_address(const uint8_t *dol, size_t size, uint32_t address, uint32_t len);
 
 #endif

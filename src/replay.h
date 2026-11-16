@@ -4,10 +4,9 @@
 #include <stdint.h>
 
 #include "card.h"
+#include "game.h"
 
 #define REPLAY_MAX_FRAMES 3840
-
-enum { GAME_SMB1 = 1, GAME_SMB2 = 2 };
 
 #define REPLAY_GOAL 0x0001
 #define REPLAY_FALLOUT 0x0002

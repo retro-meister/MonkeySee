@@ -4,9 +4,11 @@
 #include <string.h>
 
 #include "bytes.h"
+#include "game.h"
 
 #define HEADER_SIZE 0x440
 #define HEADER_GAME_ID 0x000
+#define HEADER_DOL_OFFSET 0x420
 #define HEADER_FST_OFFSET 0x424
 #define HEADER_FST_SIZE 0x428
 
@@ -17,6 +19,12 @@
 #define ENTRY_FILE_OFFSET 0x4
 #define ENTRY_FILE_SIZE 0x8
 #define ENTRY_DIRECTORY_END 0x8
+
+#define DOL_HEADER_SIZE 0x100
+#define DOL_SECTION_COUNT 18
+#define DOL_SECTION_OFFSETS 0x00
+#define DOL_SECTION_ADDRESSES 0x48
+#define DOL_SECTION_SIZES 0x90
 
 static int read_at(Iso *iso, uint32_t offset, void *buf, size_t len)
 {
@@ -133,5 +141,50 @@ const char *iso_read_file(Iso *iso, const char *path, uint8_t **data, size_t *si
     }
     *data = buf;
     *size = len;
+    return NULL;
+}
+
+const char *iso_read_dol(Iso *iso, uint8_t **data, size_t *size)
+{
+    uint8_t header[4], dol_header[DOL_HEADER_SIZE];
+    if (!read_at(iso, HEADER_DOL_OFFSET, header, sizeof header)) return "cannot read disc header";
+    uint32_t offset = be32(header);
+    if (!read_at(iso, offset, dol_header, sizeof dol_header)) return "cannot read main.dol";
+    uint64_t len = DOL_HEADER_SIZE;
+    for (int i = 0; i < DOL_SECTION_COUNT; i++) {
+        uint64_t end = (uint64_t)be32(dol_header + DOL_SECTION_OFFSETS + 4 * i) +
+                       be32(dol_header + DOL_SECTION_SIZES + 4 * i);
+        if (end > len) len = end;
+    }
+    if (len > (uint64_t)iso->size) return "main.dol is corrupt";
+    uint8_t *buf = malloc((size_t)len);
+    if (!buf) return "out of memory";
+    if (!read_at(iso, offset, buf, (size_t)len)) {
+        free(buf);
+        return "cannot read main.dol";
+    }
+    *data = buf;
+    *size = (size_t)len;
+    return NULL;
+}
+
+int iso_game(const Iso *iso)
+{
+    if (memcmp(iso->game_id, "GMB", 3) == 0) return GAME_SMB1;
+    if (memcmp(iso->game_id, "GM2", 3) == 0) return GAME_SMB2;
+    return 0;
+}
+
+const uint8_t *dol_address(const uint8_t *dol, size_t size, uint32_t address, uint32_t len)
+{
+    for (int i = 0; i < DOL_SECTION_COUNT; i++) {
+        uint32_t offset = be32(dol + DOL_SECTION_OFFSETS + 4 * i);
+        uint32_t start = be32(dol + DOL_SECTION_ADDRESSES + 4 * i);
+        uint32_t section_size = be32(dol + DOL_SECTION_SIZES + 4 * i);
+        if (address < start || address - start >= section_size) continue;
+        if (len > section_size - (address - start)) return NULL;
+        if ((uint64_t)offset + (address - start) + len > size) return NULL;
+        return dol + offset + (address - start);
+    }
     return NULL;
 }

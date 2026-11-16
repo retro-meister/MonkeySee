@@ -6,7 +6,7 @@
 
 #include "bytes.h"
 #include "lz.h"
-#include "replay.h"
+#include "game.h"
 
 #define FILE_LOOP_START 0x00
 #define FILE_LOOP_END 0x04
@@ -474,17 +474,10 @@ static const char *parse_stage(Reader *r, Stage *stage)
     return r->bad ? "stage file is corrupt" : NULL;
 }
 
-static int disc_game(const Iso *iso)
-{
-    if (memcmp(iso->game_id, "GMB", 3) == 0) return GAME_SMB1;
-    if (memcmp(iso->game_id, "GM2", 3) == 0) return GAME_SMB2;
-    return 0;
-}
-
 const char *stage_load(Iso *iso, int stage_id, Stage *stage)
 {
     memset(stage, 0, sizeof *stage);
-    stage->game = disc_game(iso);
+    stage->game = iso_game(iso);
     stage->stage_id = stage_id;
     if (!stage->game) return "disc is not Super Monkey Ball 1 or 2";
 

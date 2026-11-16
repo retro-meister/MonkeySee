@@ -12,11 +12,17 @@ add_executable(monkeysee
     src/iso.c
     src/lz.c
     src/stage.c
+    src/gekko.c
+    src/gamemath.c
 )
 
 if(MSVC)
-    target_compile_options(monkeysee PRIVATE /W4)
+    target_compile_options(monkeysee PRIVATE /W4 /fp:precise)
     target_compile_definitions(monkeysee PRIVATE _CRT_SECURE_NO_WARNINGS)
 else()
-    target_compile_options(monkeysee PRIVATE -Wall -Wextra)
+    target_compile_options(monkeysee PRIVATE -Wall -Wextra -ffp-contract=off -fno-fast-math)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86)$")
+        target_compile_options(monkeysee PRIVATE -msse2 -mfpmath=sse)
+    endif()
+    target_link_libraries(monkeysee PRIVATE m)
 endif()
