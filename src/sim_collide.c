@@ -1,4 +1,5 @@
 #include <float.h>
+#include <string.h>
 
 #include "sim.h"
 
@@ -351,4 +352,183 @@ void collide_ball_with_stage(const Sim *sim, PhysBall *b)
         for (int i = 0; i < g->cylinder_count; i++) collide_cylinder(sim, b, &g->cylinders[i]);
     }
     if (b->group != 0) move_ball_to_group(sim, b, 0);
+}
+
+static int raycast_triangle(const Sim *sim, Vec *pos, Vec dir, const StageTriangle *t)
+{
+    float x = pos->x - t->pos.x, y = pos->y - t->pos.y, z = pos->z - t->pos.z;
+    if ((double)((x * t->normal.x + y * t->normal.y) + z * t->normal.z) < 0.0) return 0;
+    if ((double)(dir.z * t->normal.z + (dir.x * t->normal.x + dir.y * t->normal.y)) > 0.0) return 0;
+    Mtx m = triangle_mtx(sim, t);
+    Vec p = mtx_rigid_inv_tf_point(&m, *pos), d = mtx_rigid_inv_tf_vec(&m, dir);
+    if (fabsf(d.z) <= FLT_EPSILON) return 0;
+    float scale = -p.z / d.z;
+    p.x += d.x * scale;
+    p.y += d.y * scale;
+    p.z = 0.0f;
+    if ((double)(0.0f * p.x + 1.0f * p.y) < -0.01) return 0;
+    if ((double)(t->edge2_normal[0] * (p.x - t->vert2[0]) + t->edge2_normal[1] * (p.y - t->vert2[1])) < -0.01) return 0;
+    if ((double)(t->edge3_normal[0] * (p.x - t->vert3[0]) + t->edge3_normal[1] * (p.y - t->vert3[1])) < -0.01) return 0;
+    *pos = mtx_tf_point(&m, p);
+    return 1;
+}
+
+static int raycast_cone(const Sim *sim, Vec pos, Vec dir, const StagePlacement *c, Vec *hit, Vec *normal)
+{
+    const MathUtil *mu = sim->mu;
+    Mtx m = object_mtx(sim, c->pos, c->rot);
+    mtx_translate(&m, (Vec){0.0f, c->scale.y, 0.0f});
+    Vec p = mtx_rigid_inv_tf_point(&m, pos), d = mtx_rigid_inv_tf_vec(&m, dir);
+    float ratio = c->scale.x / c->scale.y;
+    float a = d.x * d.x + d.z * d.z - (ratio * ratio * (d.y * d.y));
+    if (fabsf(a) < FLT_EPSILON) return 0;
+    float b = (d.x * p.x + d.z * p.z) - (p.y * (d.y * (ratio * ratio)));
+    float disc = b * b - a * ((p.x * p.x + p.z * p.z) - (ratio * ratio * (p.y * p.y)));
+    if (disc < FLT_EPSILON) return 0;
+    float t = -(b + mu_sqrt(mu, disc)) / a;
+    Vec q = {d.x * t + p.x, d.y * t + p.y, d.z * t + p.z};
+    if ((double)q.y > 0.0 || q.y < -c->scale.y) {
+        t = -(b - mu_sqrt(mu, disc)) / a;
+        q = (Vec){d.x * t + p.x, d.y * t + p.y, d.z * t + p.z};
+        if ((double)q.y > 0.0 || q.y < -c->scale.y) return 0;
+    }
+    *hit = mtx_tf_point(&m, q);
+    Vec n = {q.x, 0.0f, q.z};
+    float sq = sum_sq2(n.x, n.z);
+    if (sq > FLT_EPSILON) {
+        n.y = c->scale.x * mu_sqrt(mu, sq) / c->scale.y;
+        sq += n.y * n.y;
+        float k = mu_rsqrt(mu, sq);
+        n.x *= k;
+        n.y *= k;
+        n.z *= k;
+    } else {
+        n = (Vec){0.0f, 1.0f, 0.0f};
+    }
+    *normal = mtx_tf_vec(&m, n);
+    return 1;
+}
+
+static int raycast_sphere(const Sim *sim, Vec pos, Vec dir, const StageSphere *s, Vec *hit, Vec *normal)
+{
+    Vec delta = {pos.x - s->pos.x, pos.y - s->pos.y, pos.z - s->pos.z};
+    float a = vec_sq_len(dir);
+    if (a < FLT_EPSILON) return 0;
+    float b = dir.z * delta.z + (dir.x * delta.x + dir.y * delta.y);
+    float c = vec_sq_len(delta) - s->radius * s->radius;
+    float disc = b * b - a * c;
+    if (disc < FLT_EPSILON || c < 0.0f || b > 0.0f) return 0;
+    float t = -(b + mu_sqrt(sim->mu, disc)) / a;
+    *hit = (Vec){pos.x + dir.x * t, pos.y + dir.y * t, pos.z + dir.z * t};
+    *normal = (Vec){(hit->x - s->pos.x) / s->radius, (hit->y - s->pos.y) / s->radius, (hit->z - s->pos.z) / s->radius};
+    return 1;
+}
+
+static int raycast_cylinder(const Sim *sim, Vec pos, Vec dir, const StageCylinder *c, Vec *hit, Vec *normal)
+{
+    Mtx m = object_mtx(sim, c->pos, c->rot);
+    Vec p = mtx_rigid_inv_tf_point(&m, pos), d = mtx_rigid_inv_tf_vec(&m, dir);
+    float a = d.x * d.x + d.z * d.z;
+    if (!(a < FLT_EPSILON)) {
+        float b = d.x * p.x + d.z * p.z;
+        float k = (p.x * p.x + p.z * p.z) - c->radius * c->radius;
+        float disc = b * b - a * k;
+        if (disc < FLT_EPSILON) return 0;
+        if (!(k < 0.0f)) {
+            if (b > 0.0f) return 0;
+            float t = -(b + mu_sqrt(sim->mu, disc)) / a;
+            Vec q = {p.x + d.x * t, p.y + d.y * t, p.z + d.z * t};
+            if (!((double)fabsf(q.y) > 0.5 * (double)c->height)) {
+                *hit = mtx_tf_point(&m, q);
+                *normal = mtx_tf_vec(&m, (Vec){q.x / c->radius, 0.0f, q.z / c->radius});
+                return 1;
+            }
+        }
+    }
+    float cap;
+    if (d.y < FLT_EPSILON) cap = (float)(0.5 * (double)c->height);
+    else if (d.y > FLT_EPSILON) cap = (float)(0.5 * (double)-c->height);
+    else return 0;
+    float t = (cap - p.y) / d.y;
+    Vec q = {p.x + d.x * t, cap, p.z + d.z * t};
+    if (sum_sq2(q.x, q.z) > c->radius * c->radius) return 0;
+    *hit = mtx_tf_point(&m, q);
+    *normal = mtx_tf_vec(&m, (Vec){0.0f, 1.0f, 0.0f});
+    return 1;
+}
+
+static void keep_highest(const Mtx *m, Vec p, Vec n, int *found, Vec *best, Vec *best_normal)
+{
+    Vec world = mtx_tf_point(m, p);
+    if (!*found || world.y > best->y) {
+        *found = 1;
+        *best = world;
+        *best_normal = mtx_tf_vec(m, n);
+    }
+}
+
+int raycast_stage_down(const Sim *sim, Vec pos, Vec *hit, Vec *normal)
+{
+    const Stage *stage = sim->stage;
+    int found = 0;
+    Vec best = {0.0f, 0.0f, 0.0f}, best_normal = {0.0f, 0.0f, 0.0f};
+    for (int id = 0; id < stage->group_count; id++) {
+        const StageGroup *g = &stage->groups[id];
+        const Mtx *m = &sim->groups[id].transform;
+        Vec p = pos, d = {0.0f, -1.0f, 0.0f};
+        if (id > 0) {
+            p = mtx_rigid_inv_tf_point(m, p);
+            d = mtx_rigid_inv_tf_vec(m, d);
+        }
+        const int16_t *cell = 0;
+        int count = grid_cell(g, p.x, p.z, &cell);
+        for (int i = 0; i < count; i++) {
+            Vec q = p;
+            const StageTriangle *t = &g->triangles[cell[i]];
+            if (raycast_triangle(sim, &q, d, t)) keep_highest(m, q, t->normal, &found, &best, &best_normal);
+        }
+        Vec q, n;
+        for (int i = 0; i < g->cone_count; i++)
+            if (raycast_cone(sim, p, d, &g->cones[i], &q, &n)) keep_highest(m, q, n, &found, &best, &best_normal);
+        for (int i = 0; i < g->sphere_count; i++)
+            if (raycast_sphere(sim, p, d, &g->spheres[i], &q, &n)) keep_highest(m, q, n, &found, &best, &best_normal);
+        for (int i = 0; i < g->cylinder_count; i++)
+            if (raycast_cylinder(sim, p, d, &g->cylinders[i], &q, &n)) keep_highest(m, q, n, &found, &best, &best_normal);
+    }
+    if (found) {
+        if (hit) *hit = best;
+        if (normal) *normal = best_normal;
+    }
+    return found;
+}
+
+int ball_fell_out(const Sim *sim, const Ball *ball)
+{
+    const Stage *stage = sim->stage;
+    if (stage->has_fallout && ball->pos.y < stage->fallout_y) return 1;
+    PhysBall pb;
+    memset(&pb, 0, sizeof pb);
+    pb.pos = ball->pos;
+    pb.prev_pos = ball->prev_pos;
+    pb.vel = ball->vel;
+    pb.radius = ball->radius;
+    pb.gravity = ball->gravity;
+    pb.restitution = ball->restitution;
+    for (int id = 0; id < stage->group_count; id++) {
+        const StageGroup *g = &stage->groups[id];
+        if (id != pb.group) move_ball_to_group(sim, &pb, id);
+        for (int i = 0; i < g->fallout_volume_count; i++) {
+            const StageFalloutVolume *v = &g->fallout_volumes[i];
+            Mtx m = object_mtx(sim, v->pos, v->rot);
+            Vec p = mtx_rigid_inv_tf_point(&m, pb.pos);
+            p.x /= v->size.x;
+            p.y /= v->size.y;
+            p.z /= v->size.z;
+            if (p.x < -0.5 || p.x > 0.5) continue;
+            if (p.y < -0.5 || p.y > 0.5) continue;
+            if (p.z < -0.5 || p.z > 0.5) continue;
+            return 1;
+        }
+    }
+    return 0;
 }

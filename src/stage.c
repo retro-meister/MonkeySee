@@ -28,6 +28,7 @@
 #define SMB1_GROUP_GRID_LAYOUT 0x24
 #define SMB1_GROUP_CONVEYOR 0xB8
 #define SMB1_GROUP_GOALS 0x3C
+#define SMB1_GROUP_FALLOUT_VOLUMES 0x84
 
 #define SMB2_GROUP_SIZE 0x49C
 #define SMB2_GROUP_CONVEYOR 0x18
@@ -413,12 +414,12 @@ static int read_group(Reader *r, const Stage *stage, uint32_t base, StageGroup *
     if (!read_spheres(r, base + GROUP_SPHERES, g)) return 0;
     if (!read_cylinders(r, base + GROUP_CYLINDERS, g)) return 0;
 
+    if (!read_fallout_volumes(r, base + (smb2 ? SMB2_GROUP_FALLOUT_VOLUMES : SMB1_GROUP_FALLOUT_VOLUMES), g)) return 0;
     if (!smb2) {
         g->loop_start_seconds = stage->loop_start_seconds;
         g->loop_end_seconds = stage->loop_end_seconds;
         return !r->bad;
     }
-    if (!read_fallout_volumes(r, base + SMB2_GROUP_FALLOUT_VOLUMES, g)) return 0;
     if (!read_buttons(r, base + SMB2_GROUP_BUTTONS, g)) return 0;
     if (!read_wormholes(r, base + SMB2_GROUP_WORMHOLES, g)) return 0;
     g->anim_group_id = read_u16(r, base + SMB2_GROUP_ANIM_GROUP_ID);

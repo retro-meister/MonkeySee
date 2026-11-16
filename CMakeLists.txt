@@ -14,6 +14,8 @@ add_executable(monkeysee
     src/mathutil.c
     src/sim_ball.c
     src/sim_collide.c
+    src/sim_camera.c
+    src/verify.c
 )
 
 if(MSVC)

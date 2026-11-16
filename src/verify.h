@@ -1,0 +1,16 @@
+#ifndef MONKEYSEE_VERIFY_H
+#define MONKEYSEE_VERIFY_H
+
+#include "replay.h"
+#include "sim.h"
+
+typedef struct {
+    int frame;
+    int16_t sim_delta[3];
+    int16_t sim_rot[3];
+    uint32_t sim_flags;
+} Mismatch;
+
+int verify_replay(Sim *sim, const Replay *replay, Mismatch *mismatch);
+
+#endif

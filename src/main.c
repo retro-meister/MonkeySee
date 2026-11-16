@@ -5,9 +5,12 @@
 #include "card.h"
 #include "iso.h"
 #include "replay.h"
+#include "mathutil.h"
+#include "sim.h"
 #include "stage.h"
+#include "verify.h"
 
-enum { EXIT_OK = 0, EXIT_ERROR = 1, EXIT_USAGE = 2 };
+enum { EXIT_OK = 0, EXIT_ERROR = 1, EXIT_USAGE = 2, EXIT_DESYNC = 3 };
 
 static void usage(FILE *out)
 {
@@ -17,7 +20,9 @@ static void usage(FILE *out)
             "commands:\n"
             "  list <card>    list the replays on a memory card image (.raw) or .gci\n"
             "  dump <card>    print every decoded field of every replay (for debugging)\n"
-            "  stage <iso> <stage-id>    summarise a stage's data\n");
+            "  stage <iso> <stage-id>    summarise a stage's data\n"
+            "  verify <iso> <card> <replay>    re-simulate a replay and check it frame by frame\n"
+            "                                  (replay = index from list, or a unique label)\n");
 }
 
 static int cmd_stage(const char *iso_path, const char *id_text)
@@ -146,16 +151,15 @@ static int compare_replays(const void *a, const void *b)
     return replay_compare(a, b);
 }
 
-static int cmd_list(const char *path)
+static int load_replays(const char *path, Replay **out)
 {
     Card card;
-    if (!load_card(path, &card)) return EXIT_ERROR;
-
+    if (!load_card(path, &card)) return -1;
     Replay *replays = calloc(card.count ? (size_t)card.count : 1, sizeof *replays);
     if (!replays) {
         fprintf(stderr, "monkeysee: out of memory\n");
         card_free(&card);
-        return EXIT_ERROR;
+        return -1;
     }
     int count = 0;
     for (int i = 0; i < card.count; i++) {
@@ -167,7 +171,23 @@ static int cmd_list(const char *path)
         }
         count++;
     }
+    card_free(&card);
     qsort(replays, (size_t)count, sizeof *replays, compare_replays);
+    *out = replays;
+    return count;
+}
+
+static void free_replays(Replay *replays, int count)
+{
+    for (int i = 0; i < count; i++) replay_free(&replays[i]);
+    free(replays);
+}
+
+static int cmd_list(const char *path)
+{
+    Replay *replays;
+    int count = load_replays(path, &replays);
+    if (count < 0) return EXIT_ERROR;
 
     static const char *characters[] = {"AiAi", "MeeMee", "Baby", "GonGon"};
     int character_count = (int)(sizeof characters / sizeof characters[0]);
@@ -177,11 +197,92 @@ static int cmd_list(const char *path)
         const char *character = r->character < character_count ? characters[r->character] : "?";
         printf("%3d  %-5s  %-8s  %6d  %-9s  %5u  %s\n", i, r->label, replay_outcome(r), r->frame_count, character,
                r->stage_id, r->crc_ok ? "ok" : "bad");
-        replay_free(&replays[i]);
     }
-    free(replays);
-    card_free(&card);
+    free_replays(replays, count);
     return EXIT_OK;
+}
+
+static int select_replay(const Replay *replays, int count, const char *selector)
+{
+    char *end;
+    long index = strtol(selector, &end, 10);
+    if (*selector != '\0' && *end == '\0') {
+        if (index >= 0 && index < count) return (int)index;
+        fprintf(stderr, "monkeysee: no replay #%s\n", selector);
+        return -1;
+    }
+    int found = -1, matches = 0;
+    for (int i = 0; i < count; i++) {
+        if (strcmp(replays[i].label, selector) != 0) continue;
+        if (found < 0) found = i;
+        matches++;
+    }
+    if (matches == 1) return found;
+    if (matches == 0) fprintf(stderr, "monkeysee: no replay labelled %s\n", selector);
+    else fprintf(stderr, "monkeysee: %d replays are labelled %s; use the index from list\n", matches, selector);
+    return -1;
+}
+
+static int cmd_verify(const char *iso_path, const char *card_path, const char *selector)
+{
+    Replay *replays;
+    int count = load_replays(card_path, &replays);
+    if (count < 0) return EXIT_ERROR;
+    int index = select_replay(replays, count, selector);
+    if (index < 0) {
+        free_replays(replays, count);
+        return EXIT_USAGE;
+    }
+    const Replay *r = &replays[index];
+    if (r->game != GAME_SMB1) {
+        fprintf(stderr, "monkeysee: only SMB1 replays can be verified so far\n");
+        free_replays(replays, count);
+        return EXIT_ERROR;
+    }
+
+    Iso iso;
+    const char *err = iso_open(iso_path, &iso);
+    if (err) {
+        fprintf(stderr, "monkeysee: %s: %s\n", iso_path, err);
+        free_replays(replays, count);
+        return EXIT_ERROR;
+    }
+    static MathUtil mu;
+    Stage stage;
+    err = iso_game(&iso) != r->game ? "the ISO is not the replay's game" : mathutil_load(&iso, &mu);
+    if (!err) err = stage_load(&iso, r->stage_id, &stage);
+    iso_close(&iso);
+    if (err) {
+        fprintf(stderr, "monkeysee: %s: %s\n", iso_path, err);
+        free_replays(replays, count);
+        return EXIT_ERROR;
+    }
+    Sim sim;
+    err = sim_init(&sim, &mu, &stage);
+    if (err) {
+        fprintf(stderr, "monkeysee: %s\n", err);
+        stage_free(&stage);
+        free_replays(replays, count);
+        return EXIT_ERROR;
+    }
+
+    Mismatch m;
+    int verified = verify_replay(&sim, r, &m);
+    printf("%s: %d/%d frames verified\n", r->label, verified, r->frame_count);
+    if (verified < r->frame_count) {
+        const ReplayFrame *f = &r->frames[m.frame];
+        printf("frame %d differs:\n", m.frame);
+        printf("  position delta  sim %d %d %d  replay %d %d %d\n", m.sim_delta[0], m.sim_delta[1], m.sim_delta[2],
+               f->dpos[0], f->dpos[1], f->dpos[2]);
+        printf("  rotation        sim %d %d %d  replay %d %d %d\n", m.sim_rot[0], m.sim_rot[1], m.sim_rot[2], f->rot[0],
+               f->rot[1], f->rot[2]);
+        printf("  ball flags      sim %08x  replay %08x\n", m.sim_flags, f->ball_flags);
+    }
+    int desync = verified < r->frame_count;
+    sim_free(&sim);
+    stage_free(&stage);
+    free_replays(replays, count);
+    return desync ? EXIT_DESYNC : EXIT_OK;
 }
 
 int main(int argc, char **argv)
@@ -193,6 +294,7 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "list") == 0 && argc == 3) return cmd_list(argv[2]);
     if (strcmp(argv[1], "dump") == 0 && argc == 3) return cmd_dump(argv[2]);
     if (strcmp(argv[1], "stage") == 0 && argc == 4) return cmd_stage(argv[2], argv[3]);
+    if (strcmp(argv[1], "verify") == 0 && argc == 5) return cmd_verify(argv[2], argv[3], argv[4]);
 
     usage(stderr);
     return EXIT_USAGE;
