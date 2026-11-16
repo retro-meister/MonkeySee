@@ -31,6 +31,7 @@ void sim_free(Sim *sim)
 const char *sim_ready(Sim *sim, int stage_timer)
 {
     if (stage_timer < SIM_READY_FRAMES) return "replay header has an invalid stage timer";
+    if (sim->game == GAME_SMB2 && !sim->motion.loaded) return "character motion data is not loaded";
     stage_reset(sim);
     objects_reset(sim);
     sim->stage_timer = 0x77;
@@ -42,27 +43,31 @@ const char *sim_ready(Sim *sim, int stage_timer)
     ball_ready(sim);
     objects_update(sim);
     objects_collide(sim);
-    ape_step(sim);
+    if (sim->game == GAME_SMB1) ape_step(sim);
     int timer = 1;
     for (; timer < stage_timer - SIM_READY_FRAMES; timer++) {
         stage_animate_ready(sim, timer);
         ball_wait(sim);
         objects_update(sim);
         objects_collide(sim);
-        ape_step(sim);
+        if (sim->game == GAME_SMB1) ape_step(sim);
     }
     stage_animate_ready(sim, timer);
     ball_drop(sim);
     objects_update(sim);
     objects_collide(sim);
-    ape_step(sim);
+    if (sim->game == GAME_SMB1) ape_step(sim);
     int16_t camera_yaw = camera_ready_yaw(sim);
     for (int i = 0; i < SIM_READY_FRAMES; i++) {
         stage_animate_ready(sim, ++timer);
         ball_step(sim, 0, 0, camera_yaw);
+        if (sim->game == GAME_SMB2) {
+            ball_update_facing(sim);
+            ape_step(sim);
+        }
         objects_update(sim);
         objects_collide(sim);
-        ape_step(sim);
+        if (sim->game == GAME_SMB1) ape_step(sim);
     }
     sim->frame = 0;
     sim->stage_timer = stage_timer;
@@ -84,6 +89,7 @@ void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z)
     stage_animate(sim, sim->stage_timer);
     ball_step(sim, tilt_x, tilt_z, sim->camera.yaw);
     ball_update_facing(sim);
+    if (sim->game == GAME_SMB2) ape_step(sim);
     objects_update(sim);
     sim->recorded = *b;
     objects_collide(sim);
@@ -99,7 +105,7 @@ void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z)
     if (sim->frame == 0) camera_init(sim, sim->stage->start_rot.y);
     else if (fell_before) camera_fallout(sim);
     else camera_level(sim);
-    ape_step(sim);
+    if (sim->game == GAME_SMB1) ape_step(sim);
     sim->frame++;
     sim->stage_timer++;
 }

@@ -5,6 +5,7 @@
 
 #include "game.h"
 #include "mathutil.h"
+#include "motion.h"
 #include "stage.h"
 #include "vec.h"
 
@@ -100,11 +101,22 @@ typedef struct {
     int16_t yaw;
     int16_t pitch;
     int16_t yaw_turn;
+    int16_t rot_x, rot_z;
+    int standstill;
 } Camera;
 
 typedef struct {
     Quat orientation;
     uint32_t flags;
+    int animation;
+    int step;
+    int landing;
+    int force_motion;
+    int requested_motion, requested_variant;
+    int current_motion, current_variant;
+    int blend_count, blend_length;
+    int motion_frame;
+    float ground_y;
 } Ape;
 
 typedef struct {
@@ -159,6 +171,7 @@ typedef struct {
     Ball recorded;
     Camera camera;
     Ape ape;
+    MotionData motion;
     int frame;
     int stage_timer;
     int finished;
@@ -207,6 +220,7 @@ void camera_level(Sim *sim);
 void camera_fallout(Sim *sim);
 void ape_init(Sim *sim, int16_t start_yaw);
 void ape_step(Sim *sim);
+void ape_animate(Sim *sim);
 void ball_update_facing(Sim *sim);
 
 #endif

@@ -22,6 +22,8 @@ add_executable(monkeysee
     src/verify.c
     src/recover.c
     src/input.c
+    src/motion.c
+    src/sim_ape.c
 )
 
 if(MSVC)

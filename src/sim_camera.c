@@ -7,6 +7,12 @@ static int16_t yaw_toward(Vec from, Vec to)
     return wrap_s16(mu_atan2(to.x - from.x, to.z - from.z) - 0x8000);
 }
 
+static float look_height(const Sim *sim, float y)
+{
+    double height = sim->game == GAME_SMB2 ? 0.8 + (sim->stage->stage_id == 346 ? 0.0 : 0.18) : 0.5;
+    return (float)((double)y + height);
+}
+
 int16_t camera_ready_yaw(const Sim *sim)
 {
     const Stage *stage = sim->stage;
@@ -20,7 +26,7 @@ void camera_init(Sim *sim, int16_t start_yaw)
 {
     const Ball *b = &sim->ball;
     Camera *c = &sim->camera;
-    c->look = (Vec){b->pos.x, (float)(0.5 + (double)b->pos.y), b->pos.z};
+    c->look = (Vec){b->pos.x, look_height(sim, b->pos.y), b->pos.z};
     Mtx m = mtx_translation(c->look);
     mtx_rotate_y(&m, start_yaw);
     c->eye = mtx_tf_point(&m, (Vec){0.0f, 1.0f, 3.0f});
@@ -29,10 +35,78 @@ void camera_init(Sim *sim, int16_t start_yaw)
     c->yaw = yaw_toward(c->eye, c->look);
     c->pitch = 0;
     c->yaw_turn = 0;
+    c->rot_x = sim->game == GAME_SMB2 ? wrap_s16(-0x900 - (sim->stage->stage_id == 346 ? 0 : 0x200)) : 0;
+    c->rot_z = 0;
+    c->standstill = 0;
+}
+
+static void camera_level_smb2(Sim *sim)
+{
+    const Ball *b = &sim->ball;
+    Camera *c = &sim->camera;
+    if (sim->ape.animation == 4) {
+        if (c->standstill < 60) c->standstill++;
+    } else if (c->standstill > 0) c->standstill--;
+    Vec d = {c->boom.x - c->look.x, c->boom.y - c->look.y, c->boom.z - c->look.z};
+    float sq = vec_sq_len(d);
+    if (sq > FLT_EPSILON) {
+        float k = mu_rsqrt(sim->game, sq);
+        d.x *= k;
+        d.y *= k;
+        d.z *= k;
+    } else d = (Vec){1.0f, 0.0f, 0.0f};
+    Vec trail = {(float)(0.75 * (double)d.x + (double)c->look.x),
+                 (float)(0.75 * (double)d.y + (double)c->look.y),
+                 (float)(0.75 * (double)d.z + (double)c->look.z)};
+    c->look = (Vec){b->pos.x, look_height(sim, b->pos.y), b->pos.z};
+    trail = (Vec){c->look.x - trail.x, c->look.y - trail.y, c->look.z - trail.z};
+    int pitch = b->frames < 60 ? 0 : mu_atan2(trail.y, mu_sqrt(sim->game, sum_sq2(trail.x, trail.z)));
+    int turn = wrap_s16(mu_atan2(trail.x, trail.z) - 0x8000 - c->yaw);
+    turn = fctiw((double)turn * 0.6, ROUND_TOWARD_ZERO);
+    turn = turn < -0x1a0 ? -0x1a0 : turn > 0x1a0 ? 0x1a0 : turn;
+    int16_t yaw = wrap_s16(c->yaw + turn);
+    if (b->flags & BALL_FLAG_COLLIDED) {
+        int deadzone = fctiw((1.0 - (double)((float)c->standstill / 60.0f)) * 4096.0, ROUND_TOWARD_ZERO);
+        int off = wrap_s16(b->facing_yaw - yaw);
+        off = off > deadzone ? off - deadzone : off < -deadzone ? off + deadzone : 0;
+        float speed = vec_len(sim->game, b->vel), k;
+        if ((double)speed < 0.18518518518518517) k = 1.0f;
+        else if ((double)speed < 0.2777777777777778)
+            k = (float)(((double)speed - 0.18518518518518517) / 0.09259259259259259);
+        else k = 0.0f;
+        yaw = wrap_s16(yaw + (fctiw((float)off * k, ROUND_TOWARD_ZERO) >> 7));
+    }
+    turn = wrap_s16(yaw - c->yaw);
+    turn = turn < -0x300 ? -0x300 : turn > 0x300 ? 0x300 : turn;
+    yaw = wrap_s16(c->yaw + turn);
+    int base = sim->stage->stage_id == 346 ? 0 : 0x200;
+    if (pitch < base - 0x3000) pitch = base - 0x3000;
+    else if (pitch > base + 0x3000) pitch = base + 0x3000;
+    int16_t smoothed = wrap_s16(fctiw((double)c->pitch * (c->pitch < 0 ? 0.99 : 0.95), ROUND_TOWARD_ZERO));
+    smoothed = wrap_s16(fctiw((double)smoothed + (double)(pitch - smoothed) * 0.2, ROUND_TOWARD_ZERO));
+    c->pitch = smoothed;
+    Mtx m = mtx_translation(c->look);
+    mtx_rotate_y(&m, yaw);
+    mtx_rotate_x(&m, smoothed);
+    c->boom = mtx_tf_point(&m, (Vec){0.0f, 0.0f, 3.0f});
+    c->yaw_turn = wrap_s16(yaw - c->yaw);
+    c->yaw = yaw;
+    c->rot_x = wrap_s16(smoothed - (0x900 + base));
+    c->rot_z = wrap_s16(fctiw((float)c->rot_z * 0.95f, ROUND_TOWARD_ZERO));
+    Vec prev_eye = c->eye;
+    m = mtx_translation(c->look);
+    mtx_rotate_y(&m, c->yaw);
+    mtx_rotate_x(&m, c->rot_x);
+    c->eye = mtx_tf_point(&m, (Vec){0.0f, 0.0f, mu_sqrt(sim->game, 10.0f)});
+    c->eye_vel = (Vec){c->eye.x - prev_eye.x, c->eye.y - prev_eye.y, c->eye.z - prev_eye.z};
 }
 
 void camera_level(Sim *sim)
 {
+    if (sim->game == GAME_SMB2) {
+        camera_level_smb2(sim);
+        return;
+    }
     int game = sim->game;
     const Ball *b = &sim->ball;
     Camera *c = &sim->camera;
@@ -100,6 +174,12 @@ void camera_fallout(Sim *sim)
     c->eye.z += c->eye_vel.z;
     c->look = b->pos;
     c->yaw = yaw_toward(c->eye, c->look);
+    if (sim->game == GAME_SMB2) {
+        Vec d = {c->look.x - c->eye.x, c->look.y - c->eye.y, c->look.z - c->eye.z};
+        float sq = (float)((double)d.z * (double)d.z + (double)(float)((double)d.x * (double)d.x));
+        c->rot_x = mu_atan2(d.y, mu_sqrt(sim->game, sq));
+        c->rot_z = 0;
+    }
 }
 
 static Mtx ape_spin(Sim *sim)
@@ -124,7 +204,8 @@ static Mtx ape_spin(Sim *sim)
             else if (offset * 3.0f < b->contact_offset_len && speed * 1.5f < b->speed) b->flags |= BALL_FLAG_5;
         }
     }
-    if (!(a->flags & (1u << 17)) && b->ape_spin.w < 0.9941f) return body;
+    if (!(a->flags & (1u << 17)) &&
+        (game == GAME_SMB2 ? (double)b->ape_spin.w < 0.9941 : b->ape_spin.w < 0.9941f)) return body;
     Vec up = {0.0f, 1.0f, 0.0f};
     Vec body_up = mtx_rigid_inv_tf_vec(&body, up);
     float tilt = 1.0f - vec_dot_normalized(game, body_up, up);
@@ -149,10 +230,11 @@ static void ape_turn(Sim *sim, Mtx *m)
     if (vec_len(game, v) < 0.00027777777f) return;
     vec_normalize_len(game, &v);
     v = mtx_rigid_inv_tf_vec(m, v);
-    Vec forward = {-1.0f, 0.0f, 0.0f};
+    Vec forward = game == GAME_SMB2 ? (Vec){0.0f, 0.0f, -1.0f} : (Vec){-1.0f, 0.0f, 0.0f};
+    float facing = game == GAME_SMB2 ? v.z : v.x;
     Quat q;
-    if (v.x > -0.992f) {
-        Vec axis = 1.0f - v.x > 9.9999999392252903e-09f ? vec_cross(forward, v) : (Vec){0.0f, 1.0f, 0.0f};
+    if (facing > -0.992f) {
+        Vec axis = 1.0f - facing > 9.9999999392252903e-09f ? vec_cross(forward, v) : (Vec){0.0f, 1.0f, 0.0f};
         q = quat_from_axis_angle(game, axis, 0x2D8);
     } else {
         q = quat_from_dirs(game, forward, v);
@@ -166,7 +248,8 @@ static void ape_upright_fall(Sim *sim, Mtx *m)
 {
     int game = sim->game;
     Vec up = {0.0f, 1.0f, 0.0f};
-    Vec s = mtx_tf_vec(m, (Vec){-1.0f, 0.0f, 0.0f});
+    Vec forward = game == GAME_SMB2 ? (Vec){0.0f, 0.0f, -1.0f} : (Vec){-1.0f, 0.0f, 0.0f};
+    Vec s = mtx_tf_vec(m, forward);
     Quat q;
     if (s.y < 0.99f) q = quat_from_axis_angle(game, vec_cross(s, up), 0x38E);
     else q = quat_from_dirs(game, s, up);
@@ -196,9 +279,10 @@ static void ape_check_edge(Sim *sim, const Mtx *m, int ground, Vec below)
 void ape_init(Sim *sim, int16_t start_yaw)
 {
     Mtx m = mtx_identity();
-    mtx_rotate_y(&m, wrap_s16(start_yaw - 0x4000));
+    mtx_rotate_y(&m, sim->game == GAME_SMB2 ? start_yaw : wrap_s16(start_yaw - 0x4000));
+    sim->ape = (Ape){0};
     sim->ape.orientation = mtx_to_quat(sim->game, &m);
-    sim->ape.flags = 0;
+    sim->ape.animation = 5;
 }
 
 void ape_step(Sim *sim)
@@ -208,8 +292,9 @@ void ape_step(Sim *sim)
     Ape *a = &sim->ape;
     a->flags &= ~0x13u;
     Vec below;
-    int ground = raycast_stage_down(sim, b->pos, &below, 0);
-    if (!ground && b->vel.y < -0.16203702986240387f) a->flags |= 2;
+    int ground = game == GAME_SMB1 ? raycast_stage_down(sim, b->pos, &below, 0) : 0;
+    if (game == GAME_SMB2) ape_animate(sim);
+    else if (!ground && b->vel.y < -0.16203702986240387f) a->flags |= 2;
     else if (vec_len(game, b->contact_offset) < 0.00027777777f) a->flags |= 1;
     int turn = (b->flags & BALL_FLAG_GOAL) || !(a->flags & 3);
     Mtx m = ape_spin(sim);
@@ -220,7 +305,7 @@ void ape_step(Sim *sim)
         mtx_normalize_basis(game, &m);
         if (a->flags & 2) ape_upright_fall(sim, &m);
     }
-    ape_check_edge(sim, &m, ground, below);
+    if (game == GAME_SMB1) ape_check_edge(sim, &m, ground, below);
     a->orientation = mtx_to_quat(game, &m);
 }
 
@@ -229,7 +314,8 @@ void ball_update_facing(Sim *sim)
     int game = sim->game;
     Ball *b = &sim->ball;
     Mtx m = mtx_from_quat(sim->ape.orientation);
-    Vec forward = mtx_tf_vec(&m, (Vec){-1.0f, 0.0f, 0.0f});
+    Vec axis = game == GAME_SMB2 ? (Vec){0.0f, 0.0f, -1.0f} : (Vec){-1.0f, 0.0f, 0.0f};
+    Vec forward = mtx_tf_vec(&m, axis);
     int facing = mu_atan2(forward.x, forward.z) - 0x8000;
     int moving = mu_atan2(b->vel.x, b->vel.z) - 0x8000;
     float speed = mu_sqrt(game, sum_sq2(b->vel.x, b->vel.z));
