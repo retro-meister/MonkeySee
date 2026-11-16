@@ -88,7 +88,7 @@ void ball_drop(Sim *sim)
     spin_update(sim);
 }
 
-static void linear_kinematics(Sim *sim, PhysBall *pb, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw)
+static void linear_kinematics(Sim *sim, PhysBall *pb, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw, int goal)
 {
     const MathUtil *mu = sim->mu;
     Ball *b = &sim->ball;
@@ -98,7 +98,7 @@ static void linear_kinematics(Sim *sim, PhysBall *pb, int16_t tilt_x, int16_t ti
     Vec accel = {0.0f, -b->gravity, 0.0f};
     if (b->flags & BALL_FLAG_REVERSE_GRAVITY) accel.y = -accel.y;
     else if (b->flags & BALL_FLAG_NO_GRAVITY) accel.y = 0.0f;
-    if (!(b->flags & BALL_FLAG_16) && (b->prev_flags & BALL_FLAG_COLLIDED)) {
+    if (!(b->flags & BALL_FLAG_16) && !goal && (b->prev_flags & BALL_FLAG_COLLIDED)) {
         float vx = b->vel.x, vz = b->vel.z;
         float sq = sum_sq2(vx, vz);
         if (sq > FLT_EPSILON) {
@@ -153,11 +153,39 @@ static Vec remove_platform_motion(const Sim *sim, const PhysBall *pb, Vec d)
     return d;
 }
 
-static void rotational_kinematics(Sim *sim, const PhysBall *pb)
+static void goal_friction(Sim *sim, const PhysBall *pb, Vec d, Vec c, const Mtx *m)
+{
+    Ball *b = &sim->ball;
+    Vec n = pb->hardest_plane.normal;
+    float along = vec_dot(d, n);
+    Vec onto = {along * n.x, along * n.y, along * n.z};
+    Vec kept = {(float)((double)onto.x + (double)(d.x - onto.x) * 0.92),
+                (float)((double)onto.y + (double)(d.y - onto.y) * 0.92),
+                (float)((double)onto.z + (double)(d.z - onto.z) * 0.92)};
+    Vec change = {kept.x - d.x, kept.y - d.y, kept.z - d.z};
+    b->vel.x += change.x;
+    b->vel.y += change.y;
+    b->vel.z += change.z;
+    Vec torque = {(float)((double)change.x * -50.0), (float)((double)change.y * -50.0),
+                  (float)((double)change.z * -50.0)};
+    torque = mtx_rigid_inv_tf_vec(m, torque);
+    Vec axis = vec_cross(c, torque);
+    float k = 0.0f;
+    if (b->radius > FLT_EPSILON) k = (float)(10430.380520449504 / (double)(b->radius * b->radius));
+    float target[3] = {axis.x * k, axis.y * k, axis.z * k};
+    for (int i = 0; i < 3; i++) {
+        float now = (float)b->angular_vel[i];
+        double v = (double)(target[i] - now) * 0.15 + (double)now;
+        b->angular_vel[i] = wrap_s16(fctiw(v, ROUND_TOWARD_ZERO));
+    }
+}
+
+static void rotational_kinematics(Sim *sim, const PhysBall *pb, int goal)
 {
     const MathUtil *mu = sim->mu;
     Ball *b = &sim->ball;
-    if (!(pb->flags & BALL_FLAG_COLLIDED)) {
+    int contact = goal ? (double)pb->hardest_speed < 0.0 : (pb->flags & BALL_FLAG_COLLIDED) != 0;
+    if (!contact) {
         if (b->flags & BALL_FLAG_GOAL_SLOWDOWN) {
             b->vel.x = (float)((double)b->vel.x * 0.95);
             b->vel.y = (float)((double)b->vel.y * 0.95);
@@ -174,7 +202,7 @@ static void rotational_kinematics(Sim *sim, const PhysBall *pb)
         return;
     }
     Vec d = {b->pos.x - b->prev_pos.x, b->pos.y - b->prev_pos.y, b->pos.z - b->prev_pos.z};
-    if (pb->hardest_group > 0) d = remove_platform_motion(sim, pb, d);
+    if (!goal && pb->hardest_group > 0) d = remove_platform_motion(sim, pb, d);
     Vec n = mtx_tf_vec(&sim->groups[pb->hardest_group].transform, pb->hardest_plane.normal);
     Vec c = {-n.x * b->radius, -n.y * b->radius, -n.z * b->radius};
     Mtx m = mtx_from_rotate_y(mu, b->rot_y);
@@ -188,6 +216,7 @@ static void rotational_kinematics(Sim *sim, const PhysBall *pb)
     b->angular_vel[0] = wrap_s16(fctiw(axis.x * k, ROUND_TOWARD_ZERO));
     b->angular_vel[1] = wrap_s16(fctiw(axis.y * k, ROUND_TOWARD_ZERO));
     b->angular_vel[2] = wrap_s16(fctiw(axis.z * k, ROUND_TOWARD_ZERO));
+    if (b->flags & BALL_FLAG_GOAL_SLOWDOWN) goal_friction(sim, pb, d, c, &m);
     if (b->radius > FLT_EPSILON && vec_len(mu, axis) != 0.0f) {
         float len = vec_normalize_len(mu, &axis);
         double turn = 10430.3779296875 * ((double)(2.0f * len) / (3.14159265 * (double)(b->radius * b->radius)));
@@ -256,8 +285,19 @@ void ball_step(Sim *sim, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw)
     Ball *b = &sim->ball;
     PhysBall pb;
     begin_frame(b);
-    linear_kinematics(sim, &pb, tilt_x, tilt_z, camera_yaw);
-    rotational_kinematics(sim, &pb);
+    if (b->state == BALL_STATE_GOAL_INIT) {
+        b->state = BALL_STATE_GOAL_MAIN;
+        b->flags |= BALL_FLAG_NO_GRAVITY | BALL_FLAG_GOAL_SLOWDOWN;
+        if (b->flags & (BALL_FLAG_GOAL | BALL_FLAG_13)) b->flags |= BALL_FLAG_6;
+        b->contact_offset_len = 0.0f;
+        b->speed = 0.0f;
+        b->contact_offset = (Vec){0.0f, 0.0f, 0.0f};
+        b->ape_spin = (Quat){0.0f, 0.0f, 0.0f, 1.0f};
+        b->spin = b->ape_spin;
+    }
+    int goal = b->state == BALL_STATE_GOAL_MAIN;
+    linear_kinematics(sim, &pb, tilt_x, tilt_z, camera_yaw, goal);
+    rotational_kinematics(sim, &pb, goal);
     ape_transform(sim, &pb);
     b->frames++;
     spin_update(sim);

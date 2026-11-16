@@ -18,11 +18,13 @@ enum {
     BALL_FLAG_EDGE = 1 << 1,
     BALL_FLAG_HARD_HIT = 1 << 2,
     BALL_FLAG_5 = 1 << 5,
+    BALL_FLAG_6 = 1 << 6,
     BALL_FLAG_NO_GRAVITY = 1 << 8,
     BALL_FLAG_REVERSE_GRAVITY = 1 << 9,
     BALL_FLAG_GOAL_SLOWDOWN = 1 << 10,
     BALL_FLAG_FALLOUT = 1 << 11,
     BALL_FLAG_GOAL = 1 << 12,
+    BALL_FLAG_13 = 1 << 13,
     BALL_FLAG_14 = 1 << 14,
     BALL_FLAG_16 = 1 << 16,
     BALL_FLAG_HIT_EARLY = 1 << 27,
@@ -31,6 +33,8 @@ enum {
     BALL_FLAG_HIT_MEDIUM = 1 << 30,
     BALL_FLAG_HIT_SOFT = 1u << 31,
 };
+
+enum { BALL_STATE_PLAY, BALL_STATE_GOAL_INIT, BALL_STATE_GOAL_MAIN };
 
 typedef struct {
     Vec point;
@@ -83,6 +87,7 @@ typedef struct {
     float hardest_speed;
     int frames;
     int16_t facing_yaw;
+    int state;
 } Ball;
 
 typedef struct {
@@ -121,6 +126,7 @@ typedef struct {
     float floor_y;
     float end_y;
     float target_y;
+    int broken;
     TapeNode nodes[8];
 } GoalTape;
 
@@ -140,6 +146,7 @@ typedef struct {
     int rotate_yxz;
     S16Vec goal_rot;
     int tape;
+    int opened;
 } Stobj;
 
 typedef struct {
@@ -152,6 +159,7 @@ typedef struct {
     Ape ape;
     int frame;
     int stage_timer;
+    int finished;
     Vec world_down;
     int stobj_count;
     Stobj stobjs[SIM_MAX_STOBJS];
@@ -177,6 +185,7 @@ PhysBall physball_from_ball(const Ball *b);
 void objects_reset(Sim *sim);
 void objects_update(Sim *sim);
 void objects_collide(Sim *sim);
+void goal_check(Sim *sim);
 
 void physball_to_group(const Sim *sim, PhysBall *b, int group);
 void collide_ball_with_stage(const Sim *sim, PhysBall *b);

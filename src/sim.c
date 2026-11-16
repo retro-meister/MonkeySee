@@ -31,6 +31,7 @@ const char *sim_ready(Sim *sim, int stage_timer)
     stage_reset(sim);
     objects_reset(sim);
     sim->stage_timer = 0x77;
+    sim->finished = 0;
     sim->world_down = (Vec){0.0f, -1.0f, 0.0f};
     ape_init(sim, sim->stage->start_rot.y);
     stage_animate(sim, 0);
@@ -78,7 +79,8 @@ void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z)
     sim->recorded = *b;
     objects_collide(sim);
     int fell_before = (b->flags & BALL_FLAG_FALLOUT) != 0;
-    if (!fell_before && ball_fell_out(sim, b)) b->flags |= BALL_FLAG_FALLOUT;
+    goal_check(sim);
+    if (!sim->finished && !fell_before && ball_fell_out(sim, b)) b->flags |= BALL_FLAG_FALLOUT;
     ball_update_facing(sim);
     if (sim->frame == 0) camera_init(sim, sim->stage->start_rot.y);
     else if (fell_before) camera_fallout(sim);
