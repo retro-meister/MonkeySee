@@ -91,8 +91,7 @@ static const char *background_name(Iso *iso, int stage_id, char *name, size_t na
     const char *err = iso_read_dol(iso, &dol, &size);
     if (err) return err;
     const uint8_t *bg = dol_address(dol, size, SMB1_STAGE_BACKGROUNDS + (uint32_t)stage_id, 1);
-    int id = bg ? (int8_t)bg[0] : 0;
-    if (id < 0) id = 0;
+    int id = bg ? bg[0] : 0;
     if (id > SMB1_BG_COUNT - 1) id = SMB1_BG_COUNT - 1;
     const uint8_t *entry = dol_address(dol, size, SMB1_BG_FILE_NAMES + 4 * (uint32_t)id, 4);
     uint32_t at = entry ? be32(entry) : 0;

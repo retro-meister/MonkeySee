@@ -177,8 +177,7 @@ static void rotational_kinematics(Sim *sim, const PhysBall *pb)
     if (pb->hardest_group > 0) d = remove_platform_motion(sim, pb, d);
     Vec n = mtx_tf_vec(&sim->groups[pb->hardest_group].transform, pb->hardest_plane.normal);
     Vec c = {-n.x * b->radius, -n.y * b->radius, -n.z * b->radius};
-    Mtx m = mtx_identity();
-    mtx_rotate_y(mu, &m, b->rot_y);
+    Mtx m = mtx_from_rotate_y(mu, b->rot_y);
     mtx_rotate_x(mu, &m, b->rot_x);
     mtx_rotate_z(mu, &m, b->rot_z);
     c = mtx_rigid_inv_tf_vec(&m, c);

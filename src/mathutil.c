@@ -282,6 +282,14 @@ Mtx mtx_identity(void)
     return m;
 }
 
+Mtx mtx_from_rotate_y(const MathUtil *mu, int16_t angle)
+{
+    float s, c;
+    mu_sin_cos(mu, angle, &s, &c);
+    Mtx m = {{{c, 0, s, 0}, {0, 1, 0, 0}, {-s, 0, c, 0}}};
+    return m;
+}
+
 Mtx mtx_translation(Vec p)
 {
     Mtx m = mtx_identity();
@@ -459,8 +467,7 @@ void mtx_to_euler_yxz(const MathUtil *mu, const Mtx *m, int16_t *rot_y, int16_t 
     up = mtx_tf_vec(m, up);
     *rot_x = mu_atan2(mu, forward.y, mu_sqrt(mu, sum_sq2(forward.x, forward.z)));
     *rot_y = wrap_s16(mu_atan2(mu, forward.x, forward.z) - 0x8000);
-    Mtx r = mtx_identity();
-    mtx_rotate_y(mu, &r, *rot_y);
+    Mtx r = mtx_from_rotate_y(mu, *rot_y);
     mtx_rotate_x(mu, &r, *rot_x);
     up = mtx_rigid_inv_tf_vec(&r, up);
     *rot_z = wrap_s16(-mu_atan2(mu, up.x, up.y));

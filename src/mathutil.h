@@ -80,6 +80,7 @@ void vec_normalize_sdk(Vec *v);
 float vec_dot_normalized(const MathUtil *mu, Vec a, Vec b);
 
 Mtx mtx_identity(void);
+Mtx mtx_from_rotate_y(const MathUtil *mu, int16_t angle);
 Mtx mtx_translation(Vec p);
 void mtx_rotate_x(const MathUtil *mu, Mtx *m, int16_t angle);
 void mtx_rotate_y(const MathUtil *mu, Mtx *m, int16_t angle);

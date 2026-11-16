@@ -217,8 +217,7 @@ static void tape_update(Sim *sim, Stobj *o)
         n->vel.x += fall.x;
         n->vel.y += fall.y;
         n->vel.z += fall.z;
-        Mtx r = mtx_identity();
-        mtx_rotate_y(mu, &r, wrap_s16(fctiw(49152.0 * (double)(n->vel.x + n->vel.z), ROUND_TOWARD_ZERO)));
+        Mtx r = mtx_from_rotate_y(mu, wrap_s16(fctiw(49152.0 * (double)(n->vel.x + n->vel.z), ROUND_TOWARD_ZERO)));
         mtx_rotate_x(mu, &r, wrap_s16(fctiw(98304.0 * (double)n->vel.y, ROUND_TOWARD_ZERO)));
         n->dir = mtx_tf_vec(&r, n->dir);
         n->dir.x = (float)((double)n->dir.x + 0.075 * (double)(dir_sum.x - n->dir.x));
@@ -311,8 +310,7 @@ static void bag_update(Sim *sim, Stobj *o)
     o->local_pos.y += o->local_vel.y;
     o->local_pos.z += o->local_vel.z;
     vec_normalize_len(mu, &o->local_pos);
-    Mtx y = mtx_identity();
-    mtx_rotate_y(mu, &y, wrap_s16(-o->rot.y));
+    Mtx y = mtx_from_rotate_y(mu, wrap_s16(-o->rot.y));
     mtx_rotate_x(mu, &y, 0);
     Vec down = mtx_tf_vec(&y, o->local_pos);
     o->rot.x = wrap_s16(mu_atan2(mu, down.z, down.y) - 0x8000);
