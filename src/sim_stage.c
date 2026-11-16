@@ -42,14 +42,14 @@ static int16_t degrees_to_s16(float degrees)
     return wrap_s16(fctiw(degrees * (65536.0f / 360.0f), ROUND_TOWARD_ZERO));
 }
 
-static Mtx group_mtx(const MathUtil *mu, const StageGroup *g, Vec pos, S16Vec rot)
+static Mtx group_mtx(const StageGroup *g, Vec pos, S16Vec rot)
 {
     Mtx m = mtx_translation(pos);
-    mtx_rotate_z(mu, &m, rot.z);
-    mtx_rotate_y(mu, &m, rot.y);
-    mtx_rotate_x(mu, &m, wrap_s16(rot.x - g->rot.x));
-    mtx_rotate_y(mu, &m, wrap_s16(-g->rot.y));
-    mtx_rotate_z(mu, &m, wrap_s16(-g->rot.z));
+    mtx_rotate_z(&m, rot.z);
+    mtx_rotate_y(&m, rot.y);
+    mtx_rotate_x(&m, wrap_s16(rot.x - g->rot.x));
+    mtx_rotate_y(&m, wrap_s16(-g->rot.y));
+    mtx_rotate_z(&m, wrap_s16(-g->rot.z));
     mtx_translate(&m, (Vec){-g->origin.x, -g->origin.y, -g->origin.z});
     return m;
 }
@@ -95,7 +95,7 @@ void stage_animate(Sim *sim, int timer)
             *prev_pos[k] = *pos[k] - conveyor[k];
             *pos[k] = interpolate_keyframes(track, t);
         }
-        s->transform = group_mtx(sim->mu, g, s->pos, s->rot);
-        s->prev_transform = group_mtx(sim->mu, g, s->prev_pos, s->prev_rot);
+        s->transform = group_mtx(g, s->pos, s->rot);
+        s->prev_transform = group_mtx(g, s->prev_pos, s->prev_rot);
     }
 }

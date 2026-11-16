@@ -20,8 +20,8 @@ typedef struct {
 } World;
 
 void world_reset(World *world);
-void world_step(const MathUtil *mu, World *world, int16_t camera_yaw, StickInput stick, int input_applied);
-Tilt stick_tilt(const MathUtil *mu, int16_t camera_yaw, Tilt previous, StickInput stick);
-Tilt stick_tilt_smb2(const MathUtil *mu, int16_t camera_yaw, Vec *up, StickInput stick);
+void world_step(int game, World *world, int16_t camera_yaw, StickInput stick, int input_applied);
+Tilt stick_tilt(int game, int16_t camera_yaw, Tilt previous, StickInput stick);
+Tilt stick_tilt_smb2(int game, int16_t camera_yaw, Vec *up, StickInput stick);
 
 #endif

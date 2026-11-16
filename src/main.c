@@ -44,6 +44,7 @@ static int cmd_stage(const char *iso_path, const char *id_text)
         fprintf(stderr, "monkeysee: %s: %s\n", iso_path, err);
         return EXIT_ERROR;
     }
+    int game = iso_game(&iso);
     Stage stage;
     err = stage_load(&iso, (int)stage_id, &stage);
     iso_close(&iso);
@@ -52,7 +53,7 @@ static int cmd_stage(const char *iso_path, const char *id_text)
         return EXIT_ERROR;
     }
 
-    printf("stage %d (SMB%d)\n", stage.stage_id, stage.game);
+    printf("stage %d (SMB%d)\n", stage.stage_id, game);
     printf("loop      %g..%g s\n", stage.loop_start_seconds, stage.loop_end_seconds);
     printf("start     (%g, %g, %g) rot (%d, %d, %d)\n", stage.start_pos.x, stage.start_pos.y, stage.start_pos.z,
            stage.start_rot.x, stage.start_rot.y, stage.start_rot.z);
@@ -272,9 +273,8 @@ static int run_replay(const char *iso_path, const Replay *r, int recover)
         fprintf(stderr, "monkeysee: %s: %s\n", iso_path, err);
         return EXIT_ERROR;
     }
-    static MathUtil mu;
     Stage stage;
-    err = iso_game(&iso) != r->game ? "the ISO is not the replay's game" : mathutil_load(&iso, &mu);
+    err = iso_game(&iso) != r->game ? "the ISO is not the replay's game" : NULL;
     if (!err) err = stage_load(&iso, r->stage_id, &stage);
     iso_close(&iso);
     if (err) {
@@ -287,7 +287,7 @@ static int run_replay(const char *iso_path, const Replay *r, int recover)
     Mismatch m;
     int verified = 0;
     RecoveredFrame *inputs = NULL;
-    err = sim_init(&sim, &mu, &stage);
+    err = sim_init(&sim, r->game, &stage);
     if (!err && recover) {
         inputs = calloc(r->frame_count ? (size_t)r->frame_count : 1, sizeof *inputs);
         if (!inputs) err = "out of memory";

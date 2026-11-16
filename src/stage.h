@@ -139,7 +139,6 @@ typedef struct {
 } ModelBound;
 
 typedef struct {
-    int game;
     int stage_id;
     float loop_start_seconds;
     float loop_end_seconds;
@@ -147,7 +146,7 @@ typedef struct {
     S16Vec start_rot;
     int has_fallout;
     float fallout_y;
-    int has_button_animation;
+    int has_race_data;
     int group_count;
     StageGroup *groups;
     ModelBound bumper_model;

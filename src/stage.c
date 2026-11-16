@@ -13,7 +13,7 @@
 #define FILE_GROUPS 0x0C
 #define FILE_START 0x10
 #define FILE_FALLOUT 0x14
-#define SMB1_FILE_BUTTON_ANIMATION 0x78
+#define SMB1_FILE_RACE_DATA 0x78
 
 #define START_POS 0x00
 #define START_ROT 0x0C
@@ -389,9 +389,9 @@ static void link_wormholes(Reader *r, Stage *stage, uint32_t groups)
     }
 }
 
-static int read_group(Reader *r, const Stage *stage, uint32_t base, StageGroup *g)
+static int read_group(Reader *r, int game, const Stage *stage, uint32_t base, StageGroup *g)
 {
-    int smb2 = stage->game == GAME_SMB2;
+    int smb2 = game == GAME_SMB2;
     g->origin = read_vec(r, base + GROUP_ORIGIN);
     g->rot = read_s16vec(r, base + GROUP_ROT);
     g->anim_flags = read_u16(r, base + GROUP_ANIM_FLAGS);
@@ -443,9 +443,9 @@ static int read_group(Reader *r, const Stage *stage, uint32_t base, StageGroup *
     return !r->bad;
 }
 
-static const char *parse_stage(Reader *r, Stage *stage)
+static const char *parse_stage(Reader *r, int game, Stage *stage)
 {
-    if (stage->game == GAME_SMB2) {
+    if (game == GAME_SMB2) {
         stage->loop_start_seconds = read_f32(r, FILE_LOOP_START);
         stage->loop_end_seconds = read_f32(r, FILE_LOOP_END);
     } else {
@@ -463,28 +463,28 @@ static const char *parse_stage(Reader *r, Stage *stage)
     stage->start_rot = read_s16vec(r, start + START_ROT);
     stage->has_fallout = fallout != 0;
     if (fallout) stage->fallout_y = read_f32(r, fallout);
-    if (stage->game == GAME_SMB1) stage->has_button_animation = read_u32(r, SMB1_FILE_BUTTON_ANIMATION) != 0;
+    if (game == GAME_SMB1) stage->has_race_data = read_u32(r, SMB1_FILE_RACE_DATA) != 0;
 
-    uint32_t group_size = stage->game == GAME_SMB2 ? SMB2_GROUP_SIZE : SMB1_GROUP_SIZE;
+    uint32_t group_size = game == GAME_SMB2 ? SMB2_GROUP_SIZE : SMB1_GROUP_SIZE;
     if (group_count < 0 || !in_range(r, groups, (size_t)group_count * group_size)) return "stage file is corrupt";
     stage->groups = calloc(group_count ? (size_t)group_count : 1, sizeof *stage->groups);
     if (!stage->groups) return "out of memory";
     stage->group_count = group_count;
     for (int i = 0; i < group_count; i++)
-        if (!read_group(r, stage, groups + (uint32_t)i * group_size, &stage->groups[i])) return "stage file is corrupt";
-    if (stage->game == GAME_SMB2) link_wormholes(r, stage, groups);
+        if (!read_group(r, game, stage, groups + (uint32_t)i * group_size, &stage->groups[i])) return "stage file is corrupt";
+    if (game == GAME_SMB2) link_wormholes(r, stage, groups);
     return r->bad ? "stage file is corrupt" : NULL;
 }
 
 const char *stage_load(Iso *iso, int stage_id, Stage *stage)
 {
     memset(stage, 0, sizeof *stage);
-    stage->game = iso_game(iso);
+    int game = iso_game(iso);
     stage->stage_id = stage_id;
-    if (!stage->game) return "disc is not Super Monkey Ball 1 or 2";
+    if (!game) return "disc is not Super Monkey Ball 1 or 2";
 
     char path[64];
-    if (stage->game == GAME_SMB2) snprintf(path, sizeof path, "/stage/STAGE%03d.lz", stage_id);
+    if (game == GAME_SMB2) snprintf(path, sizeof path, "/stage/STAGE%03d.lz", stage_id);
     else snprintf(path, sizeof path, "/test/st%03d/STAGE%03d.lz", stage_id, stage_id);
 
     uint8_t *compressed, *data;
@@ -496,15 +496,15 @@ const char *stage_load(Iso *iso, int stage_id, Stage *stage)
     if (err) return err;
 
     Reader r = {data, size, 0};
-    err = parse_stage(&r, stage);
+    err = parse_stage(&r, game, stage);
     free(data);
     int objects = 0, goals = 0;
     for (int i = 0; !err && i < stage->group_count; i++) {
         objects += stage->groups[i].bumper_count + stage->groups[i].jamabar_count;
         goals += stage->groups[i].goal_count;
     }
-    if (!err && stage->game == GAME_SMB1 && objects) err = stage_load_models(iso, stage);
-    if (!err && stage->game == GAME_SMB1 && goals) err = stage_load_goal_models(iso, stage);
+    if (!err && game == GAME_SMB1 && objects) err = stage_load_models(iso, stage);
+    if (!err && game == GAME_SMB1 && goals) err = stage_load_goal_models(iso, stage);
     if (err) stage_free(stage);
     return err;
 }

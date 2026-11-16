@@ -150,7 +150,7 @@ typedef struct {
 } Stobj;
 
 typedef struct {
-    const MathUtil *mu;
+    int game;
     const Stage *stage;
     GroupState *groups;
     Ball ball;
@@ -170,7 +170,7 @@ typedef struct {
     Banana bananas[SIM_MAX_BANANAS];
 } Sim;
 
-const char *sim_init(Sim *sim, const MathUtil *mu, const Stage *stage);
+const char *sim_init(Sim *sim, int game, const Stage *stage);
 void sim_free(Sim *sim);
 const char *sim_ready(Sim *sim, int stage_timer);
 void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z);

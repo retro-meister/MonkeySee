@@ -1,17 +1,9 @@
 #include "mathutil.h"
 
 #include <float.h>
-#include <stdlib.h>
 #include <string.h>
 
-#include "bytes.h"
-#include "game.h"
-
-#define SMB1_SIN_TABLE 0x80184920
-#define SMB1_ATAN_TABLE 0x801A4960
-#define SMB2_SIN_TABLE 0x8011BF60
-#define SMB2_ATAN_TABLE 0x8013BFA0
-
+#include "trig_tables.h"
 #define NAN_BITS 0x7FFF0000u
 
 double force25(double x)
@@ -104,55 +96,31 @@ static float game_nan(void)
     return f;
 }
 
-const char *mathutil_load(Iso *iso, MathUtil *m)
-{
-    m->game = iso_game(iso);
-    if (!m->game) return "disc is not Super Monkey Ball 1 or 2";
-    uint8_t *dol;
-    size_t size;
-    const char *err = iso_read_dol(iso, &dol, &size);
-    if (err) return err;
-    uint32_t sin_at = m->game == GAME_SMB2 ? SMB2_SIN_TABLE : SMB1_SIN_TABLE;
-    uint32_t atan_at = m->game == GAME_SMB2 ? SMB2_ATAN_TABLE : SMB1_ATAN_TABLE;
-    const uint8_t *sin_table = dol_address(dol, size, sin_at, SIN_TABLE_SIZE * 4);
-    const uint8_t *atan_table = dol_address(dol, size, atan_at, ATAN_TABLE_SIZE * 4);
-    if (!sin_table || !atan_table) {
-        free(dol);
-        return "trig tables not found in main.dol";
-    }
-    for (int i = 0; i < SIN_TABLE_SIZE; i++) m->sin[i] = bef32(sin_table + 4 * i);
-    for (int i = 0; i < ATAN_TABLE_SIZE; i++) m->atan[i] = bef32(atan_table + 4 * i);
-    free(dol);
-    if (m->sin[0] != 0.0f || m->sin[SIN_TABLE_SIZE - 1] != 1.0f || m->atan[1] != 0.0f)
-        return "trig tables in main.dol look wrong";
-    return NULL;
-}
-
-float mu_sin(const MathUtil *m, int16_t angle)
+float mu_sin(int16_t angle)
 {
     uint16_t a = (uint16_t)angle;
     int index = a & 0x3FFF;
     if (a & 0x4000) index = 0x4000 - index;
-    float result = m->sin[index];
+    float result = sin_table[index];
     return (a & 0x8000) ? -result : result;
 }
 
-void mu_sin_cos(const MathUtil *m, int16_t angle, float *sin_out, float *cos_out)
+void mu_sin_cos(int16_t angle, float *sin_out, float *cos_out)
 {
     uint16_t a = (uint16_t)angle;
     int second_quarter = (a >> 14) & 1;
     int second_half = (a >> 15) & 1;
     int index = a & 0x3FFF;
     if (second_quarter) index = 0x4000 - index;
-    float s = m->sin[index];
-    float c = m->sin[0x4000 - index];
+    float s = sin_table[index];
+    float c = sin_table[0x4000 - index];
     if (second_half) s = -fabsf(s);
     if (second_half ^ second_quarter) c = -fabsf(c);
     *sin_out = s;
     *cos_out = c;
 }
 
-int16_t mu_atan2(const MathUtil *m, double y_in, double x_in)
+int16_t mu_atan2(double y_in, double x_in)
 {
     float y = (float)y_in;
     float x = (float)x_in;
@@ -180,7 +148,7 @@ int16_t mu_atan2(const MathUtil *m, double y_in, double x_in)
     uint32_t mantissa = (bits & 0x7FFFFF) | 0x800000;
     uint32_t shift = 0x87 - ((bits >> 23) & 0xFF);
     uint32_t entry = (shift & ~31u) ? 0 : ((mantissa >> shift) & 0x7FF8) >> 3;
-    int32_t r = fctiw(fmadds(q, m->atan[entry * 2], m->atan[entry * 2 + 1]), ROUND_NEAREST);
+    int32_t r = fctiw(fmadds(q, atan_table[entry * 2], atan_table[entry * 2 + 1]), ROUND_NEAREST);
 
     if (swapped) r = 0x4000 - r;
     if (signs_differ) r = 0x8000 - r;
@@ -201,22 +169,22 @@ static double approx_rsqrt(int game, float x)
     return estimate;
 }
 
-float mu_sqrt(const MathUtil *m, double n)
+float mu_sqrt(int game, double n)
 {
     float x = (float)n;
     if (isnan(x)) return game_nan();
     if (isinf(x)) return x > 0.0f ? INFINITY : 0.0f;
     if (!(x > 0.0f) || fpclassify(x) == FP_SUBNORMAL) return 0.0f;
-    return fmuls_round_once(approx_rsqrt(m->game, x), x);
+    return fmuls_round_once(approx_rsqrt(game, x), x);
 }
 
-float mu_rsqrt(const MathUtil *m, double n)
+float mu_rsqrt(int game, double n)
 {
     float x = (float)n;
     if (isnan(x)) return game_nan();
     if (isinf(x)) return x > 0.0f ? 0.0f : INFINITY;
     if (!(x > 0.0f) || fpclassify(x) == FP_SUBNORMAL) return INFINITY;
-    return (float)approx_rsqrt(m->game, x);
+    return (float)approx_rsqrt(game, x);
 }
 
 Vec vec_cross(Vec a, Vec b)
@@ -225,33 +193,33 @@ Vec vec_cross(Vec a, Vec b)
     return r;
 }
 
-float vec_len(const MathUtil *mu, Vec v)
+float vec_len(int game, Vec v)
 {
-    return mu_sqrt(mu, vec_sq_len(v));
+    return mu_sqrt(game, vec_sq_len(v));
 }
 
-float vec_normalize_len(const MathUtil *mu, Vec *v)
+float vec_normalize_len(int game, Vec *v)
 {
     float sq = vec_sq_len(*v);
     if (!(sq > 0.0f)) {
         v->x = v->y = v->z = 0.0f;
         return 0.0f;
     }
-    double r = approx_rsqrt(mu->game, sq);
+    double r = approx_rsqrt(game, sq);
     v->x = fmuls_double(v->x, r);
     v->y = fmuls_double(v->y, r);
     v->z = fmuls_double(v->z, r);
     return fmuls_round_once(r, sq);
 }
 
-void vec_set_len(const MathUtil *mu, Vec *v, float len)
+void vec_set_len(int game, Vec *v, float len)
 {
     float sq = vec_sq_len(*v);
     if (!(sq > 0.0f)) {
         v->x = v->y = v->z = 0.0f;
         return;
     }
-    float scale = fmuls_round_once(approx_rsqrt(mu->game, sq), len);
+    float scale = fmuls_round_once(approx_rsqrt(game, sq), len);
     v->x *= scale;
     v->y *= scale;
     v->z *= scale;
@@ -269,11 +237,11 @@ void vec_normalize_sdk(Vec *v)
     v->z *= k;
 }
 
-float vec_dot_normalized(const MathUtil *mu, Vec a, Vec b)
+float vec_dot_normalized(int game, Vec a, Vec b)
 {
     float sq_a = vec_sq_len(a);
     float sq_b = vec_sq_len(b);
-    return fmuls_round_once(approx_rsqrt(mu->game, sq_a * sq_b), vec_dot(a, b));
+    return fmuls_round_once(approx_rsqrt(game, sq_a * sq_b), vec_dot(a, b));
 }
 
 Mtx mtx_identity(void)
@@ -282,10 +250,10 @@ Mtx mtx_identity(void)
     return m;
 }
 
-Mtx mtx_from_rotate_y(const MathUtil *mu, int16_t angle)
+Mtx mtx_from_rotate_y(int16_t angle)
 {
     float s, c;
-    mu_sin_cos(mu, angle, &s, &c);
+    mu_sin_cos(angle, &s, &c);
     Mtx m = {{{c, 0, s, 0}, {0, 1, 0, 0}, {-s, 0, c, 0}}};
     return m;
 }
@@ -299,10 +267,10 @@ Mtx mtx_translation(Vec p)
     return m;
 }
 
-void mtx_rotate_x(const MathUtil *mu, Mtx *m, int16_t angle)
+void mtx_rotate_x(Mtx *m, int16_t angle)
 {
     float s, c;
-    mu_sin_cos(mu, angle, &s, &c);
+    mu_sin_cos(angle, &s, &c);
     for (int i = 0; i < 3; i++) {
         float y = m->m[i][1], z = m->m[i][2];
         m->m[i][1] = y * c + z * s;
@@ -310,10 +278,10 @@ void mtx_rotate_x(const MathUtil *mu, Mtx *m, int16_t angle)
     }
 }
 
-void mtx_rotate_y(const MathUtil *mu, Mtx *m, int16_t angle)
+void mtx_rotate_y(Mtx *m, int16_t angle)
 {
     float s, c;
-    mu_sin_cos(mu, angle, &s, &c);
+    mu_sin_cos(angle, &s, &c);
     for (int i = 0; i < 3; i++) {
         float x = m->m[i][0], z = m->m[i][2];
         m->m[i][0] = x * c + z * -s;
@@ -321,10 +289,10 @@ void mtx_rotate_y(const MathUtil *mu, Mtx *m, int16_t angle)
     }
 }
 
-void mtx_rotate_z(const MathUtil *mu, Mtx *m, int16_t angle)
+void mtx_rotate_z(Mtx *m, int16_t angle)
 {
     float s, c;
-    mu_sin_cos(mu, angle, &s, &c);
+    mu_sin_cos(angle, &s, &c);
     for (int i = 0; i < 3; i++) {
         float x = m->m[i][0], y = m->m[i][1];
         m->m[i][0] = x * c + y * s;
@@ -392,14 +360,14 @@ Vec mtx_rigid_inv_tf_point(const Mtx *m, Vec v)
     return mtx_rigid_inv_tf_vec(m, d);
 }
 
-void mtx_normalize_basis(const MathUtil *mu, Mtx *m)
+void mtx_normalize_basis(int game, Mtx *m)
 {
     float sq[3];
     for (int c = 0; c < 3; c++)
         sq[c] = fmadds(m->m[2][c], m->m[2][c], fmadds(m->m[1][c], m->m[1][c], m->m[0][c] * m->m[0][c]));
-    float scale_x = (float)approx_rsqrt(mu->game, sq[0]);
-    float scale_y = (float)approx_rsqrt(mu->game, sq[1]);
-    double scale_z = approx_rsqrt(mu->game, sq[2]);
+    float scale_x = (float)approx_rsqrt(game, sq[0]);
+    float scale_y = (float)approx_rsqrt(game, sq[1]);
+    double scale_z = approx_rsqrt(game, sq[2]);
     for (int r = 0; r < 3; r++) {
         m->m[r][0] *= scale_x;
         m->m[r][1] *= scale_y;
@@ -428,12 +396,12 @@ Mtx mtx_from_quat(Quat q)
     return m;
 }
 
-Quat mtx_to_quat(const MathUtil *mu, const Mtx *m)
+Quat mtx_to_quat(int game, const Mtx *m)
 {
     Quat q;
     float trace = m->m[0][0] + m->m[1][1] + m->m[2][2];
     if (trace > 0.0f) {
-        float root = mu_sqrt(mu, trace + 1.0f);
+        float root = mu_sqrt(game, trace + 1.0f);
         float scale = 0.5f / root;
         q.w = 0.5f * root;
         q.x = scale * (m->m[2][1] - m->m[1][2]);
@@ -447,7 +415,7 @@ Quat mtx_to_quat(const MathUtil *mu, const Mtx *m)
     if (m->m[1][1] > m->m[0][0]) i = 1;
     if (m->m[2][2] > m->m[i][i]) i = 2;
     int j = next[i], k = next[j];
-    float root = mu_sqrt(mu, m->m[i][i] - (m->m[j][j] + m->m[k][k]) + 1.0f);
+    float root = mu_sqrt(game, m->m[i][i] - (m->m[j][j] + m->m[k][k]) + 1.0f);
     s[i] = 0.5f * root;
     if (root != 0.0f) root = 0.5f / root;
     s[3] = root * (m->m[k][j] - m->m[j][k]);
@@ -460,44 +428,44 @@ Quat mtx_to_quat(const MathUtil *mu, const Mtx *m)
     return q;
 }
 
-void mtx_to_euler_yxz(const MathUtil *mu, const Mtx *m, int16_t *rot_y, int16_t *rot_x, int16_t *rot_z)
+void mtx_to_euler_yxz(int game, const Mtx *m, int16_t *rot_y, int16_t *rot_x, int16_t *rot_z)
 {
     Vec forward = {0.0f, 0.0f, -1.0f}, up = {0.0f, 1.0f, 0.0f};
     forward = mtx_tf_vec(m, forward);
     up = mtx_tf_vec(m, up);
-    *rot_x = mu_atan2(mu, forward.y, mu_sqrt(mu, sum_sq2(forward.x, forward.z)));
-    *rot_y = wrap_s16(mu_atan2(mu, forward.x, forward.z) - 0x8000);
-    Mtx r = mtx_from_rotate_y(mu, *rot_y);
-    mtx_rotate_x(mu, &r, *rot_x);
+    *rot_x = mu_atan2(forward.y, mu_sqrt(game, sum_sq2(forward.x, forward.z)));
+    *rot_y = wrap_s16(mu_atan2(forward.x, forward.z) - 0x8000);
+    Mtx r = mtx_from_rotate_y(*rot_y);
+    mtx_rotate_x(&r, *rot_x);
     up = mtx_rigid_inv_tf_vec(&r, up);
-    *rot_z = wrap_s16(-mu_atan2(mu, up.x, up.y));
+    *rot_z = wrap_s16(-mu_atan2(up.x, up.y));
 }
 
-Quat quat_from_axis_angle(const MathUtil *mu, Vec axis, int16_t angle)
+Quat quat_from_axis_angle(int game, Vec axis, int16_t angle)
 {
     Quat q = {0.0f, 0.0f, 0.0f, 1.0f};
     int16_t half = (int16_t)(angle >> 1);
     float sq = vec_sq_len(axis);
     if (sq < FLT_EPSILON) return q;
-    float k = mu_rsqrt(mu, sq) * mu_sin(mu, half);
+    float k = mu_rsqrt(game, sq) * mu_sin(half);
     q.x = axis.x * k;
     q.y = axis.y * k;
     q.z = axis.z * k;
-    q.w = mu_sin(mu, wrap_s16(half + 0x4000));
+    q.w = mu_sin(wrap_s16(half + 0x4000));
     return q;
 }
 
-void quat_normalize(const MathUtil *mu, Quat *q)
+void quat_normalize(int game, Quat *q)
 {
     float sq = q->x * q->x + q->y * q->y + q->z * q->z + q->w * q->w;
-    float inv = sq > 0.0f ? mu_rsqrt(mu, sq) : 1.0f;
+    float inv = sq > 0.0f ? mu_rsqrt(game, sq) : 1.0f;
     q->x *= inv;
     q->y *= inv;
     q->z *= inv;
     q->w *= inv;
 }
 
-Quat quat_from_dirs(const MathUtil *mu, Vec start, Vec end)
+Quat quat_from_dirs(int game, Vec start, Vec end)
 {
     Quat q = {0.0f, 0.0f, 0.0f, 1.0f};
     float d = start.x * end.x + start.y * end.y + start.z * end.z;
@@ -507,12 +475,12 @@ Quat quat_from_dirs(const MathUtil *mu, Vec start, Vec end)
         x = 0.0f;
         y = start.x;
         z = -start.y;
-        if ((double)mu_sqrt(mu, y * y + z * z) < 0.000001) {
+        if ((double)mu_sqrt(game, y * y + z * z) < 0.000001) {
             x = -start.z;
             y = 0.0f;
             z = start.x;
         }
-        float k = mu_rsqrt(mu, x * x + y * y + z * z);
+        float k = mu_rsqrt(game, x * x + y * y + z * z);
         q.x = x * k;
         q.y = y * k;
         q.z = z * k;
@@ -522,14 +490,14 @@ Quat quat_from_dirs(const MathUtil *mu, Vec start, Vec end)
     x = start.y * end.z - start.z * end.y;
     y = start.z * end.x - start.x * end.z;
     z = start.x * end.y - start.y * end.x;
-    float k = mu_rsqrt(mu, x * x + y * y + z * z);
+    float k = mu_rsqrt(game, x * x + y * y + z * z);
     x *= k;
     y *= k;
     z *= k;
-    k = mu_sqrt(mu, 0.5f * (1.0f - d));
+    k = mu_sqrt(game, 0.5f * (1.0f - d));
     q.x = x * k;
     q.y = y * k;
     q.z = z * k;
-    q.w = mu_sqrt(mu, 0.5f * (1.0f + d));
+    q.w = mu_sqrt(game, 0.5f * (1.0f + d));
     return q;
 }

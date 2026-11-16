@@ -50,12 +50,12 @@ void collide_ball_with_plane(const Sim *sim, PhysBall *b, const ColiPlane *plane
     b->flags |= BALL_FLAG_COLLIDED;
 }
 
-static Mtx triangle_mtx(const Sim *sim, const StageTriangle *t)
+static Mtx triangle_mtx(const StageTriangle *t)
 {
     Mtx m = mtx_translation(t->pos);
-    mtx_rotate_y(sim->mu, &m, t->rot.y);
-    mtx_rotate_x(sim->mu, &m, t->rot.x);
-    mtx_rotate_z(sim->mu, &m, t->rot.z);
+    mtx_rotate_y(&m, t->rot.y);
+    mtx_rotate_x(&m, t->rot.x);
+    mtx_rotate_z(&m, t->rot.z);
     return m;
 }
 
@@ -80,7 +80,7 @@ static int outside_triangle(Vec p, const StageTriangle *t)
 static void collide_triangle_face(const Sim *sim, PhysBall *b, const StageTriangle *t)
 {
     if (!near_triangle_plane(b, t)) return;
-    Mtx m = triangle_mtx(sim, t);
+    Mtx m = triangle_mtx(t);
     Vec prev = mtx_rigid_inv_tf_point(&m, b->prev_pos);
     Vec pos = mtx_rigid_inv_tf_point(&m, b->pos);
     if (outside_triangle(prev, t) && outside_triangle(pos, t)) return;
@@ -91,23 +91,23 @@ static void collide_triangle_face(const Sim *sim, PhysBall *b, const StageTriang
 static void collide_triangle_edge(const Sim *sim, PhysBall *b, const Mtx *triangle, Vec pos_t, Vec prev_t, float start_x,
                                   float start_y, float end_x, float end_y, float normal_x, float normal_y)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     Mtx m = mtx_identity();
     Vec start = {start_x, start_y, 0.0f};
     mtx_translate(&m, start);
-    mtx_rotate_z(mu, &m, wrap_s16(-mu_atan2(mu, normal_x, normal_y)));
+    mtx_rotate_z(&m, wrap_s16(-mu_atan2(normal_x, normal_y)));
     Vec prev_e = mtx_rigid_inv_tf_point(&m, prev_t);
     Vec pos_e = mtx_rigid_inv_tf_point(&m, pos_t);
     Vec end = {end_x, end_y, 0.0f};
     end = mtx_rigid_inv_tf_point(&m, end);
     float vy = pos_e.y - prev_e.y, vz = pos_e.z - prev_e.z;
-    mtx_rotate_x(mu, &m, wrap_s16(-mu_atan2(mu, vy, vz) - 0x8000));
+    mtx_rotate_x(&m, wrap_s16(-mu_atan2(vy, vz) - 0x8000));
     pos_e = mtx_rigid_inv_tf_point(&m, pos_t);
     prev_e = mtx_rigid_inv_tf_point(&m, prev_t);
 
     float y = pos_e.y;
     if (fabsf(y) > b->radius) return;
-    float half_chord = mu_sqrt(mu, b->radius * b->radius - pos_e.y * pos_e.y);
+    float half_chord = mu_sqrt(game, b->radius * b->radius - pos_e.y * pos_e.y);
     if (fabsf(pos_e.z) > half_chord) return;
     if ((double)prev_e.z < 0.0) half_chord = -half_chord;
     Vec normal = {0.0f, y, half_chord};
@@ -119,7 +119,7 @@ static void collide_triangle_edge(const Sim *sim, PhysBall *b, const Mtx *triang
     if ((double)x < 0.0 || x > end.x) return;
     float sq = sum_sq2(normal.y, normal.z);
     if (sq <= FLT_EPSILON) return;
-    float k = mu_rsqrt(mu, sq);
+    float k = mu_rsqrt(game, sq);
     normal.y *= k;
     normal.z *= k;
     ColiPlane plane;
@@ -133,7 +133,7 @@ static void collide_triangle_edge(const Sim *sim, PhysBall *b, const Mtx *triang
 static void collide_triangle_edges(const Sim *sim, PhysBall *b, const StageTriangle *t)
 {
     if (!near_triangle_plane(b, t)) return;
-    Mtx m = triangle_mtx(sim, t);
+    Mtx m = triangle_mtx(t);
     Vec prev = mtx_rigid_inv_tf_point(&m, b->prev_pos);
     Vec pos = mtx_rigid_inv_tf_point(&m, b->pos);
     float r = -b->radius;
@@ -159,7 +159,7 @@ static void collide_triangle_vertex(const Sim *sim, PhysBall *b, const Mtx *m, V
     Vec d = {pos.x - vx, pos.y - vy, pos.z};
     float sq = vec_sq_len(d);
     if (sq > b->radius * b->radius || sq <= FLT_EPSILON) return;
-    float k = mu_rsqrt(sim->mu, sq);
+    float k = mu_rsqrt(sim->game, sq);
     d.x *= k;
     d.y *= k;
     d.z *= k;
@@ -173,19 +173,19 @@ static void collide_triangle_vertex(const Sim *sim, PhysBall *b, const Mtx *m, V
 static void collide_triangle_vertices(const Sim *sim, PhysBall *b, const StageTriangle *t)
 {
     if (!near_triangle_plane(b, t)) return;
-    Mtx m = triangle_mtx(sim, t);
+    Mtx m = triangle_mtx(t);
     Vec pos = mtx_rigid_inv_tf_point(&m, b->pos);
     collide_triangle_vertex(sim, b, &m, pos, 0.0f, 0.0f);
     collide_triangle_vertex(sim, b, &m, pos, t->vert2[0], t->vert2[1]);
     collide_triangle_vertex(sim, b, &m, pos, t->vert3[0], t->vert3[1]);
 }
 
-static Mtx object_mtx(const Sim *sim, Vec pos, S16Vec rot)
+static Mtx object_mtx(Vec pos, S16Vec rot)
 {
     Mtx m = mtx_translation(pos);
-    mtx_rotate_z(sim->mu, &m, rot.z);
-    mtx_rotate_y(sim->mu, &m, rot.y);
-    mtx_rotate_x(sim->mu, &m, rot.x);
+    mtx_rotate_z(&m, rot.z);
+    mtx_rotate_y(&m, rot.y);
+    mtx_rotate_x(&m, rot.x);
     return m;
 }
 
@@ -194,7 +194,7 @@ static void collide_sphere(const Sim *sim, PhysBall *b, const StageSphere *s)
     Vec d = {b->pos.x - s->pos.x, b->pos.y - s->pos.y, b->pos.z - s->pos.z};
     float sq = vec_sq_len(d), reach = s->radius + b->radius;
     if (sq > reach * reach || sq <= FLT_EPSILON) return;
-    float k = mu_rsqrt(sim->mu, sq);
+    float k = mu_rsqrt(sim->game, sq);
     d.x *= k;
     d.y *= k;
     d.z *= k;
@@ -204,32 +204,32 @@ static void collide_sphere(const Sim *sim, PhysBall *b, const StageSphere *s)
 
 static void collide_cone(const Sim *sim, PhysBall *b, const StagePlacement *c)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     Vec d = {b->pos.x - c->pos.x, b->pos.y - c->pos.y, b->pos.z - c->pos.z};
     float reach = (c->scale.x > c->scale.y ? c->scale.x : c->scale.y) + b->radius;
     if (vec_sq_len(d) > reach * reach) return;
-    Mtx m = object_mtx(sim, c->pos, c->rot);
+    Mtx m = object_mtx(c->pos, c->rot);
     Vec p = mtx_rigid_inv_tf_point(&m, b->pos);
     if (p.y < -b->radius || p.y > c->scale.y + b->radius) return;
     reach = c->scale.x + b->radius;
     if (sum_sq2(p.x, p.z) > reach * reach) return;
     Vec apex = {0.0f, c->scale.y, 0.0f};
     mtx_translate(&m, apex);
-    mtx_rotate_y(mu, &m, wrap_s16(-mu_atan2(mu, p.z, p.x)));
-    mtx_rotate_z(mu, &m, wrap_s16(-mu_atan2(mu, c->scale.y, c->scale.x)));
+    mtx_rotate_y(&m, wrap_s16(-mu_atan2(p.z, p.x)));
+    mtx_rotate_z(&m, wrap_s16(-mu_atan2(c->scale.y, c->scale.x)));
     d = mtx_rigid_inv_tf_point(&m, b->pos);
     ColiPlane plane;
     plane.point = (Vec){m.m[0][3], m.m[1][3], m.m[2][3]};
     if ((double)d.x < 0.0) {
         float sq = vec_sq_len(d);
         if (sq <= FLT_EPSILON) return;
-        float k = (float)(1.0 / (double)mu_sqrt(mu, sq));
+        float k = (float)(1.0 / (double)mu_sqrt(game, sq));
         d.x *= k;
         d.y *= k;
         d.z *= k;
         plane.normal = mtx_tf_vec(&m, d);
     } else {
-        float slant = mu_sqrt(mu, sum_sq2(c->scale.x, c->scale.y));
+        float slant = mu_sqrt(game, sum_sq2(c->scale.x, c->scale.y));
         if (d.x > b->radius + slant) return;
         Vec up = {0.0f, 1.0f, 0.0f};
         plane.normal = mtx_tf_vec(&m, up);
@@ -242,7 +242,7 @@ static void collide_circle(const Sim *sim, PhysBall *b, Vec pos, float radius, S
     Vec d = {b->pos.x - pos.x, b->pos.y - pos.y, b->pos.z - pos.z};
     float reach = b->radius + radius;
     if (vec_sq_len(d) > reach * reach) return;
-    Mtx m = object_mtx(sim, pos, rot);
+    Mtx m = object_mtx(pos, rot);
     Vec p = mtx_rigid_inv_tf_point(&m, b->pos);
     float sq = sum_sq2(p.x, p.z);
     ColiPlane plane;
@@ -254,12 +254,12 @@ static void collide_circle(const Sim *sim, PhysBall *b, Vec pos, float radius, S
         return;
     }
     if (!(sq < reach * reach && sq > FLT_EPSILON)) return;
-    float k = radius * mu_rsqrt(sim->mu, sq);
+    float k = radius * mu_rsqrt(sim->game, sq);
     Vec rim = {p.x * k, 0.0f, p.z * k};
     Vec v = {p.x - rim.x, p.y - rim.y, p.z - rim.z};
     sq = vec_sq_len(v);
     if (!(sq > FLT_EPSILON)) return;
-    k = mu_rsqrt(sim->mu, sq);
+    k = mu_rsqrt(sim->game, sq);
     Vec n = {v.x * k, v.y * k, v.z * k};
     plane.point = mtx_tf_point(&m, rim);
     plane.normal = mtx_tf_vec(&m, n);
@@ -268,11 +268,11 @@ static void collide_circle(const Sim *sim, PhysBall *b, Vec pos, float radius, S
 
 static void collide_cylinder(const Sim *sim, PhysBall *b, const StageCylinder *c)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     Vec d = {b->pos.x - c->pos.x, b->pos.y - c->pos.y, b->pos.z - c->pos.z};
-    float reach = b->radius + mu_sqrt(mu, sum_sq2(c->radius, c->height));
+    float reach = b->radius + mu_sqrt(game, sum_sq2(c->radius, c->height));
     if (vec_sq_len(d) > reach * reach) return;
-    Mtx m = object_mtx(sim, c->pos, c->rot);
+    Mtx m = object_mtx(c->pos, c->rot);
     Vec p = mtx_rigid_inv_tf_point(&m, b->pos);
     Vec prev = mtx_rigid_inv_tf_point(&m, b->prev_pos);
     float sq = sum_sq2(p.x, p.z);
@@ -286,7 +286,7 @@ static void collide_cylinder(const Sim *sim, PhysBall *b, const StageCylinder *c
         collide_circle(sim, b, mtx_tf_point(&m, cap), c->radius, rot);
         return;
     }
-    float k = mu_rsqrt(mu, sq);
+    float k = mu_rsqrt(game, sq);
     Vec n = {p.x * k, 0.0f, p.z * k};
     Vec side = {n.x * c->radius, p.y + n.y * c->radius, n.z * c->radius};
     ColiPlane plane;
@@ -316,7 +316,7 @@ static void collide_arch_point(const Sim *sim, PhysBall *b, const Mtx *m, Vec p,
 {
     if (!moving_spheres_touch(prev, p, c, c, b->radius, thickness)) return;
     Vec n = {prev.x - c.x, prev.y - c.y, prev.z - c.z};
-    vec_normalize_len(sim->mu, &n);
+    vec_normalize_len(sim->game, &n);
     ColiPlane plane;
     plane.normal = mtx_tf_vec(m, n);
     c.x += n.x * thickness;
@@ -330,27 +330,27 @@ static void collide_arch_ring(const Sim *sim, PhysBall *b, Vec center, float rad
 {
     float outer = (radius + thickness) + b->radius;
     float inner = (radius - thickness) - b->radius;
-    float dist = vec_len(sim->mu, (Vec){b->pos.x - center.x, b->pos.y - center.y, b->pos.z - center.z});
+    float dist = vec_len(sim->game, (Vec){b->pos.x - center.x, b->pos.y - center.y, b->pos.z - center.z});
     if (dist > outer || dist < inner) return;
-    Mtx m = object_mtx(sim, center, rot);
+    Mtx m = object_mtx(center, rot);
     Vec p = mtx_rigid_inv_tf_point(&m, b->pos);
     Vec prev = mtx_rigid_inv_tf_point(&m, b->prev_pos);
     Vec c = {p.x + prev.x, p.y + prev.y, 0.0f};
-    vec_set_len(sim->mu, &c, radius);
+    vec_set_len(sim->game, &c, radius);
     collide_arch_point(sim, b, &m, p, prev, c, thickness);
 }
 
 static void collide_arch_inside(const Sim *sim, PhysBall *b, Vec center, float radius, float thickness, S16Vec rot)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     float reach = (radius + thickness) + b->radius;
-    if (vec_len(mu, (Vec){b->pos.x - center.x, b->pos.y - center.y, b->pos.z - center.z}) > reach) return;
-    Mtx m = object_mtx(sim, center, rot);
+    if (vec_len(game, (Vec){b->pos.x - center.x, b->pos.y - center.y, b->pos.z - center.z}) > reach) return;
+    Mtx m = object_mtx(center, rot);
     Vec p = mtx_rigid_inv_tf_point(&m, b->pos);
     Vec prev = mtx_rigid_inv_tf_point(&m, b->prev_pos);
     Vec c = {(float)((double)(p.x + prev.x) * 0.5), (float)((double)(p.y + prev.y) * 0.5), 0.0f};
     if (c.y < -0.5f) c.y = -0.5f;
-    float len = mu_sqrt(mu, sum_sq2(c.x, c.y));
+    float len = mu_sqrt(game, sum_sq2(c.x, c.y));
     if (len > radius) {
         float k = radius / len;
         c.x *= k;
@@ -363,13 +363,13 @@ static void collide_arch_inside(const Sim *sim, PhysBall *b, Vec center, float r
 static void collide_goal(const Sim *sim, PhysBall *b, const StageGoal *g)
 {
     const ModelBound *model = &sim->stage->goal_model;
-    Mtx m = object_mtx(sim, g->pos, g->rot);
+    Mtx m = object_mtx(g->pos, g->rot);
     Vec center = mtx_tf_point(&m, model->center);
-    if (vec_len(sim->mu, (Vec){center.x - b->pos.x, center.y - b->pos.y, center.z - b->pos.z}) > model->radius) return;
+    if (vec_len(sim->game, (Vec){center.x - b->pos.x, center.y - b->pos.y, center.z - b->pos.z}) > model->radius) return;
     Vec arch = mtx_tf_point(&m, (Vec){0.0f, 3.2f, 0.0f});
     Vec down = mtx_tf_vec(&m, (Vec){0.0f, -1.0f, 0.0f});
     Vec d = {b->pos.x - arch.x, b->pos.y - arch.y, b->pos.z - arch.z};
-    vec_normalize_len(sim->mu, &d);
+    vec_normalize_len(sim->game, &d);
     if (!((double)vec_dot(down, d) > 0.7732404444)) collide_arch_ring(sim, b, arch, 2.25f, 0.1f, g->rot);
     collide_arch_inside(sim, b, arch, 2.25f, 0.1f, g->rot);
     StageCylinder post = {mtx_tf_point(&m, (Vec){1.1f, 0.75f, 0.0f}), 0.2f, 1.5f, g->rot};
@@ -437,12 +437,12 @@ void collide_ball_with_stage(const Sim *sim, PhysBall *b)
     if (b->group != 0) physball_to_group(sim, b, 0);
 }
 
-static int raycast_triangle(const Sim *sim, Vec *pos, Vec dir, const StageTriangle *t)
+static int raycast_triangle(Vec *pos, Vec dir, const StageTriangle *t)
 {
     float x = pos->x - t->pos.x, y = pos->y - t->pos.y, z = pos->z - t->pos.z;
     if ((double)((x * t->normal.x + y * t->normal.y) + z * t->normal.z) < 0.0) return 0;
     if ((double)(dir.z * t->normal.z + (dir.x * t->normal.x + dir.y * t->normal.y)) > 0.0) return 0;
-    Mtx m = triangle_mtx(sim, t);
+    Mtx m = triangle_mtx(t);
     Vec p = mtx_rigid_inv_tf_point(&m, *pos), d = mtx_rigid_inv_tf_vec(&m, dir);
     if (fabsf(d.z) <= FLT_EPSILON) return 0;
     float scale = -p.z / d.z;
@@ -458,8 +458,8 @@ static int raycast_triangle(const Sim *sim, Vec *pos, Vec dir, const StageTriang
 
 static int raycast_cone(const Sim *sim, Vec pos, Vec dir, const StagePlacement *c, Vec *hit, Vec *normal)
 {
-    const MathUtil *mu = sim->mu;
-    Mtx m = object_mtx(sim, c->pos, c->rot);
+    int game = sim->game;
+    Mtx m = object_mtx(c->pos, c->rot);
     mtx_translate(&m, (Vec){0.0f, c->scale.y, 0.0f});
     Vec p = mtx_rigid_inv_tf_point(&m, pos), d = mtx_rigid_inv_tf_vec(&m, dir);
     float ratio = c->scale.x / c->scale.y;
@@ -468,10 +468,10 @@ static int raycast_cone(const Sim *sim, Vec pos, Vec dir, const StagePlacement *
     float b = (d.x * p.x + d.z * p.z) - (p.y * (d.y * (ratio * ratio)));
     float disc = b * b - a * ((p.x * p.x + p.z * p.z) - (ratio * ratio * (p.y * p.y)));
     if (disc < FLT_EPSILON) return 0;
-    float t = -(b + mu_sqrt(mu, disc)) / a;
+    float t = -(b + mu_sqrt(game, disc)) / a;
     Vec q = {d.x * t + p.x, d.y * t + p.y, d.z * t + p.z};
     if ((double)q.y > 0.0 || q.y < -c->scale.y) {
-        t = -(b - mu_sqrt(mu, disc)) / a;
+        t = -(b - mu_sqrt(game, disc)) / a;
         q = (Vec){d.x * t + p.x, d.y * t + p.y, d.z * t + p.z};
         if ((double)q.y > 0.0 || q.y < -c->scale.y) return 0;
     }
@@ -479,9 +479,9 @@ static int raycast_cone(const Sim *sim, Vec pos, Vec dir, const StagePlacement *
     Vec n = {q.x, 0.0f, q.z};
     float sq = sum_sq2(n.x, n.z);
     if (sq > FLT_EPSILON) {
-        n.y = c->scale.x * mu_sqrt(mu, sq) / c->scale.y;
+        n.y = c->scale.x * mu_sqrt(game, sq) / c->scale.y;
         sq += n.y * n.y;
-        float k = mu_rsqrt(mu, sq);
+        float k = mu_rsqrt(game, sq);
         n.x *= k;
         n.y *= k;
         n.z *= k;
@@ -501,7 +501,7 @@ static int raycast_sphere(const Sim *sim, Vec pos, Vec dir, const StageSphere *s
     float c = vec_sq_len(delta) - s->radius * s->radius;
     float disc = b * b - a * c;
     if (disc < FLT_EPSILON || c < 0.0f || b > 0.0f) return 0;
-    float t = -(b + mu_sqrt(sim->mu, disc)) / a;
+    float t = -(b + mu_sqrt(sim->game, disc)) / a;
     *hit = (Vec){pos.x + dir.x * t, pos.y + dir.y * t, pos.z + dir.z * t};
     *normal = (Vec){(hit->x - s->pos.x) / s->radius, (hit->y - s->pos.y) / s->radius, (hit->z - s->pos.z) / s->radius};
     return 1;
@@ -509,7 +509,7 @@ static int raycast_sphere(const Sim *sim, Vec pos, Vec dir, const StageSphere *s
 
 static int raycast_cylinder(const Sim *sim, Vec pos, Vec dir, const StageCylinder *c, Vec *hit, Vec *normal)
 {
-    Mtx m = object_mtx(sim, c->pos, c->rot);
+    Mtx m = object_mtx(c->pos, c->rot);
     Vec p = mtx_rigid_inv_tf_point(&m, pos), d = mtx_rigid_inv_tf_vec(&m, dir);
     float a = d.x * d.x + d.z * d.z;
     if (!(a < FLT_EPSILON)) {
@@ -519,7 +519,7 @@ static int raycast_cylinder(const Sim *sim, Vec pos, Vec dir, const StageCylinde
         if (disc < FLT_EPSILON) return 0;
         if (!(k < 0.0f)) {
             if (b > 0.0f) return 0;
-            float t = -(b + mu_sqrt(sim->mu, disc)) / a;
+            float t = -(b + mu_sqrt(sim->game, disc)) / a;
             Vec q = {p.x + d.x * t, p.y + d.y * t, p.z + d.z * t};
             if (!((double)fabsf(q.y) > 0.5 * (double)c->height)) {
                 *hit = mtx_tf_point(&m, q);
@@ -568,7 +568,7 @@ int raycast_stage_down(const Sim *sim, Vec pos, Vec *hit, Vec *normal)
         for (int i = 0; i < count; i++) {
             Vec q = p;
             const StageTriangle *t = &g->triangles[cell[i]];
-            if (raycast_triangle(sim, &q, d, t)) keep_highest(m, q, t->normal, &found, &best, &best_normal);
+            if (raycast_triangle(&q, d, t)) keep_highest(m, q, t->normal, &found, &best, &best_normal);
         }
         Vec q, n;
         for (int i = 0; i < g->cone_count; i++)
@@ -595,7 +595,7 @@ int ball_fell_out(const Sim *sim, const Ball *ball)
         if (id != pb.group) physball_to_group(sim, &pb, id);
         for (int i = 0; i < g->fallout_volume_count; i++) {
             const StageFalloutVolume *v = &g->fallout_volumes[i];
-            Mtx m = object_mtx(sim, v->pos, v->rot);
+            Mtx m = object_mtx(v->pos, v->rot);
             Vec p = mtx_rigid_inv_tf_point(&m, pb.pos);
             p.x /= v->size.x;
             p.y /= v->size.y;
@@ -629,7 +629,7 @@ static void collide_rect_edge(const Sim *sim, PhysBall *b, const Mtx *m, int ver
     if (sq > b->radius * b->radius) return;
     Vec n;
     if (sq > FLT_EPSILON) {
-        float k = mu_rsqrt(sim->mu, sq);
+        float k = mu_rsqrt(sim->game, sq);
         n = vertical ? (Vec){0.0f, a * k, z * k} : (Vec){a * k, 0.0f, z * k};
     } else {
         float sign = (vertical ? point.y : point.x) < 0.0f ? -1.0f : 1.0f;
@@ -643,14 +643,14 @@ static void collide_rect_edge(const Sim *sim, PhysBall *b, const Mtx *m, int ver
 
 static void collide_rect(const Sim *sim, PhysBall *b, const ColiRect *r)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     Vec t = {b->prev_pos.x - r->pos.x, b->prev_pos.y - r->pos.y, b->prev_pos.z - r->pos.z};
     if ((double)((t.x * r->normal.x + t.y * r->normal.y) + t.z * r->normal.z) < 0.0) return;
     t = (Vec){b->pos.x - r->pos.x, b->pos.y - r->pos.y, b->pos.z - r->pos.z};
     if ((t.x * r->normal.x + t.y * r->normal.y) + t.z * r->normal.z > b->radius) return;
     Mtx m = mtx_translation(r->pos);
-    mtx_rotate_y(mu, &m, wrap_s16(mu_atan2(mu, r->normal.x, r->normal.z)));
-    mtx_rotate_x(mu, &m, wrap_s16(-mu_atan2(mu, r->normal.y, mu_sqrt(mu, sum_sq2(r->normal.x, r->normal.z)))));
+    mtx_rotate_y(&m, wrap_s16(mu_atan2(r->normal.x, r->normal.z)));
+    mtx_rotate_x(&m, wrap_s16(-mu_atan2(r->normal.y, mu_sqrt(game, sum_sq2(r->normal.x, r->normal.z)))));
     Vec p = mtx_rigid_inv_tf_point(&m, b->pos);
     float hw = (float)(0.5 * (double)r->width), hh = (float)(0.5 * (double)r->height);
     if (p.x < -hw - b->radius || p.x > hw + b->radius || p.y < -hh - b->radius || p.y > hh + b->radius) return;
@@ -670,11 +670,10 @@ static void collide_rect(const Sim *sim, PhysBall *b, const ColiRect *r)
 
 void collide_ball_with_jamabar(const Sim *sim, PhysBall *b, Stobj *o)
 {
-    const MathUtil *mu = sim->mu;
     Mtx m = mtx_translation(o->pos);
-    mtx_rotate_x(mu, &m, o->rot.x);
-    mtx_rotate_y(mu, &m, o->rot.y);
-    mtx_rotate_z(mu, &m, o->rot.z);
+    mtx_rotate_x(&m, o->rot.x);
+    mtx_rotate_y(&m, o->rot.y);
+    mtx_rotate_z(&m, o->rot.z);
     b->pos = mtx_rigid_inv_tf_point(&m, b->pos);
     b->prev_pos = mtx_rigid_inv_tf_point(&m, b->prev_pos);
     b->vel = mtx_rigid_inv_tf_vec(&m, b->vel);

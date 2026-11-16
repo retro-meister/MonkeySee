@@ -15,36 +15,36 @@ static Stobj *add_stobj(Sim *sim, int type, int group)
     return o;
 }
 
-static Mtx goal_mtx(const Sim *sim, Vec pos, S16Vec rot)
+static Mtx goal_mtx(Vec pos, S16Vec rot)
 {
     Mtx m = mtx_translation(pos);
-    mtx_rotate_z(sim->mu, &m, rot.z);
-    mtx_rotate_y(sim->mu, &m, rot.y);
-    mtx_rotate_x(sim->mu, &m, rot.x);
+    mtx_rotate_z(&m, rot.z);
+    mtx_rotate_y(&m, rot.y);
+    mtx_rotate_x(&m, rot.x);
     return m;
 }
 
-static Mtx tape_mtx(const Sim *sim, const Stobj *o)
+static Mtx tape_mtx(const Stobj *o)
 {
     Mtx m = mtx_identity();
     mtx_translate(&m, o->pos);
-    mtx_rotate_z(sim->mu, &m, o->rot.z);
-    mtx_rotate_y(sim->mu, &m, o->rot.y);
-    mtx_rotate_x(sim->mu, &m, o->rot.x);
+    mtx_rotate_z(&m, o->rot.z);
+    mtx_rotate_y(&m, o->rot.y);
+    mtx_rotate_x(&m, o->rot.x);
     return m;
 }
 
-static Vec stobj_position(const Sim *sim, const Stobj *o)
+static Vec stobj_position(const Stobj *o)
 {
     Mtx m = mtx_translation(o->pos);
     if (o->rotate_yxz) {
-        mtx_rotate_y(sim->mu, &m, o->rot.y);
-        mtx_rotate_x(sim->mu, &m, o->rot.x);
-        mtx_rotate_z(sim->mu, &m, o->rot.z);
+        mtx_rotate_y(&m, o->rot.y);
+        mtx_rotate_x(&m, o->rot.x);
+        mtx_rotate_z(&m, o->rot.z);
     } else {
-        mtx_rotate_z(sim->mu, &m, o->rot.z);
-        mtx_rotate_y(sim->mu, &m, o->rot.y);
-        mtx_rotate_x(sim->mu, &m, o->rot.x);
+        mtx_rotate_z(&m, o->rot.z);
+        mtx_rotate_y(&m, o->rot.y);
+        mtx_rotate_x(&m, o->rot.x);
     }
     return mtx_tf_point(&m, o->origin);
 }
@@ -52,7 +52,7 @@ static Vec stobj_position(const Sim *sim, const Stobj *o)
 static void tape_reset(Sim *sim, Stobj *o, GoalTape *t)
 {
     t->broken = 0;
-    Mtx m = goal_mtx(sim, o->pos, o->rot);
+    Mtx m = goal_mtx(o->pos, o->rot);
     Vec hit;
     if (raycast_stage_down(sim, mtx_tf_point(&m, o->origin), &hit, 0))
         t->floor_y = (float)(0.002 + (double)mtx_rigid_inv_tf_point(&m, hit).y);
@@ -119,7 +119,7 @@ void objects_reset(Sim *sim)
             const StageGoal *g = &stage->groups[i].goals[j];
             Stobj *o = add_stobj(sim, STOBJ_GOAL_BAG, i);
             if (!o) continue;
-            Mtx m = goal_mtx(sim, g->pos, g->rot);
+            Mtx m = goal_mtx(g->pos, g->rot);
             o->pos = mtx_tf_point(&m, (Vec){0.0f, 2.8f, 0.0f});
             o->spawn_pos = g->pos;
             o->rot = g->rot;
@@ -129,11 +129,11 @@ void objects_reset(Sim *sim)
             o->origin = stage->goal_bag_model.center;
             o->tape = goals;
             o->local_pos = (Vec){0.0f, -1.0f, 0.1f};
-            vec_normalize_len(sim->mu, &o->local_pos);
+            vec_normalize_len(sim->game, &o->local_pos);
         }
     for (int i = 0; i < sim->stobj_count; i++) {
         Stobj *o = &sim->stobjs[i];
-        o->position = stobj_position(sim, o);
+        o->position = stobj_position(o);
         o->prev_position = o->position;
     }
     sim->banana_count = 0;
@@ -151,11 +151,10 @@ void objects_reset(Sim *sim)
 
 static void jamabar_update(Sim *sim, Stobj *o)
 {
-    const MathUtil *mu = sim->mu;
     Mtx m = mtx_translation(o->spawn_pos);
-    mtx_rotate_z(mu, &m, o->rot.z);
-    mtx_rotate_y(mu, &m, o->rot.y);
-    mtx_rotate_x(mu, &m, o->rot.x);
+    mtx_rotate_z(&m, o->rot.z);
+    mtx_rotate_y(&m, o->rot.y);
+    mtx_rotate_x(&m, o->rot.x);
     Mtx world = mtx_mult(&sim->groups[o->group].transform, &m);
     Vec down = mtx_rigid_inv_tf_vec(&world, sim->world_down);
     down.z = (float)((double)down.z * 0.016);
@@ -178,7 +177,7 @@ static void tape_pull(const Sim *sim, TapeNode *n, const TapeNode *other, float 
     dir_sum->y += other->dir.y;
     dir_sum->z += other->dir.z;
     Vec d = {other->pos.x - n->pos.x, other->pos.y - n->pos.y, other->pos.z - n->pos.z};
-    float dist = vec_normalize_len(sim->mu, &d);
+    float dist = vec_normalize_len(sim->game, &d);
     if (dist > length) {
         float k = (float)(1.05 * (double)(dist - length));
         n->vel.x += d.x * k;
@@ -198,7 +197,7 @@ static void tape_pull(const Sim *sim, TapeNode *n, const TapeNode *other, float 
 
 static void tape_update(Sim *sim, Stobj *o)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     GoalTape *t = &sim->tapes[o->tape];
     const GroupState *g = &sim->groups[o->group];
     int moving = o->group != 0;
@@ -208,16 +207,16 @@ static void tape_update(Sim *sim, Stobj *o)
         Vec now = mtx_tf_point(&g->transform, o->pos);
         drift = (Vec){before.x - now.x, before.y - now.y, before.z - now.z};
         Mtx r = g->transform;
-        mtx_rotate_z(mu, &r, o->rot.z);
-        mtx_rotate_y(mu, &r, o->rot.y);
-        mtx_rotate_x(mu, &r, o->rot.x);
+        mtx_rotate_z(&r, o->rot.z);
+        mtx_rotate_y(&r, o->rot.y);
+        mtx_rotate_x(&r, o->rot.x);
         drift = mtx_rigid_inv_tf_vec(&r, drift);
     }
     Mtx m = g->transform;
     mtx_translate(&m, o->pos);
-    mtx_rotate_z(mu, &m, o->rot.z);
-    mtx_rotate_y(mu, &m, o->rot.y);
-    mtx_rotate_x(mu, &m, o->rot.x);
+    mtx_rotate_z(&m, o->rot.z);
+    mtx_rotate_y(&m, o->rot.y);
+    mtx_rotate_x(&m, o->rot.x);
     Vec fall = {(float)(0.004 * (double)sim->world_down.x), (float)(0.004 * (double)sim->world_down.y),
                 (float)(0.004 * (double)sim->world_down.z)};
     fall = mtx_rigid_inv_tf_vec(&m, fall);
@@ -230,13 +229,13 @@ static void tape_update(Sim *sim, Stobj *o)
         n->vel.x += fall.x;
         n->vel.y += fall.y;
         n->vel.z += fall.z;
-        Mtx r = mtx_from_rotate_y(mu, wrap_s16(fctiw(49152.0 * (double)(n->vel.x + n->vel.z), ROUND_TOWARD_ZERO)));
-        mtx_rotate_x(mu, &r, wrap_s16(fctiw(98304.0 * (double)n->vel.y, ROUND_TOWARD_ZERO)));
+        Mtx r = mtx_from_rotate_y(wrap_s16(fctiw(49152.0 * (double)(n->vel.x + n->vel.z), ROUND_TOWARD_ZERO)));
+        mtx_rotate_x(&r, wrap_s16(fctiw(98304.0 * (double)n->vel.y, ROUND_TOWARD_ZERO)));
         n->dir = mtx_tf_vec(&r, n->dir);
         n->dir.x = (float)((double)n->dir.x + 0.075 * (double)(dir_sum.x - n->dir.x));
         n->dir.y = (float)((double)n->dir.y + 0.075 * (double)(dir_sum.y - n->dir.y));
         n->dir.z = (float)((double)n->dir.z + 0.075 * (double)(dir_sum.z - n->dir.z));
-        vec_normalize_len(mu, &n->dir);
+        vec_normalize_len(game, &n->dir);
     }
     if (t->end_y > t->target_y) {
         t->end_y -= 0.016666668f;
@@ -268,14 +267,14 @@ static void tape_update(Sim *sim, Stobj *o)
             n->dir.x = (float)((double)n->dir.x * 0.9);
             n->dir.y = (float)((double)n->dir.y + 0.1 * (1.0 - (double)n->dir.y));
             n->dir.z = (float)((double)n->dir.z * 0.9);
-            vec_normalize_len(mu, &n->dir);
+            vec_normalize_len(game, &n->dir);
         }
     }
 }
 
 static void bag_update(Sim *sim, Stobj *o)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     const GroupState *g = &sim->groups[o->group];
     Vec pull = {0.008f * sim->world_down.x, 0.008f * sim->world_down.y, 0.008f * sim->world_down.z};
     if (o->group > 0) pull = mtx_rigid_inv_tf_vec(&g->transform, pull);
@@ -294,7 +293,7 @@ static void bag_update(Sim *sim, Stobj *o)
         o->local_vel.y = (float)((double)o->local_vel.y * 0.98);
         o->local_vel.z = (float)((double)o->local_vel.z * 0.98);
     }
-    Mtx m = goal_mtx(sim, o->spawn_pos, o->goal_rot);
+    Mtx m = goal_mtx(o->spawn_pos, o->goal_rot);
     Vec hinge = mtx_tf_point(&m, (Vec){0.0f, 3.549999952316284f, 0.0f});
     Vec axis = mtx_tf_vec(&m, (Vec){1.0f, 0.0f, 0.0f});
     float r = o->radius;
@@ -304,9 +303,9 @@ static void bag_update(Sim *sim, Stobj *o)
     if (vec_sq_len(d) - along * along < r * r) {
         Vec c = {hinge.x + axis.x * along, hinge.y + axis.y * along, hinge.z + axis.z * along};
         Vec n = {bob.x - c.x, bob.y - c.y, bob.z - c.z};
-        vec_normalize_len(mu, &n);
+        vec_normalize_len(game, &n);
         o->local_pos = (Vec){(c.x + n.x * r) - o->pos.x, (c.y + n.y * r) - o->pos.y, (c.z + n.z * r) - o->pos.z};
-        vec_normalize_len(mu, &o->local_pos);
+        vec_normalize_len(game, &o->local_pos);
         float speed = (n.x * o->local_vel.x + n.y * o->local_vel.y) + n.z * o->local_vel.z;
         if ((double)speed < 0.0) {
             speed = (float)((double)speed * -1.5);
@@ -322,12 +321,12 @@ static void bag_update(Sim *sim, Stobj *o)
     o->local_pos.x += o->local_vel.x;
     o->local_pos.y += o->local_vel.y;
     o->local_pos.z += o->local_vel.z;
-    vec_normalize_len(mu, &o->local_pos);
-    Mtx y = mtx_from_rotate_y(mu, wrap_s16(-o->rot.y));
-    mtx_rotate_x(mu, &y, 0);
+    vec_normalize_len(game, &o->local_pos);
+    Mtx y = mtx_from_rotate_y(wrap_s16(-o->rot.y));
+    mtx_rotate_x(&y, 0);
     Vec down = mtx_tf_vec(&y, o->local_pos);
-    o->rot.x = wrap_s16(mu_atan2(mu, down.z, down.y) - 0x8000);
-    o->rot.z = mu_atan2(mu, down.x, mu_sqrt(mu, sum_sq2(down.z, down.y)));
+    o->rot.x = wrap_s16(mu_atan2(down.z, down.y) - 0x8000);
+    o->rot.z = mu_atan2(down.x, mu_sqrt(game, sum_sq2(down.z, down.y)));
 }
 
 void objects_update(Sim *sim)
@@ -338,7 +337,7 @@ void objects_update(Sim *sim)
         else if (o->type == STOBJ_GOAL_TAPE) tape_update(sim, o);
         else if (o->type == STOBJ_GOAL_BAG) bag_update(sim, o);
         o->prev_position = o->position;
-        o->position = stobj_position(sim, o);
+        o->position = stobj_position(o);
     }
 }
 
@@ -363,7 +362,7 @@ static void moving_spheres_contact(const Sim *sim, Vec prev, Vec *pos, Vec other
         if (0.0f <= b) return;
         if (-b >= a) return;
     }
-    float t = -(b + mu_sqrt(sim->mu, disc)) / a;
+    float t = -(b + mu_sqrt(sim->game, disc)) / a;
     pos->x = prev.x + t * (pos->x - prev.x);
     pos->y = prev.y + t * (pos->y - prev.y);
     pos->z = prev.z + t * (pos->z - prev.z);
@@ -377,7 +376,7 @@ static void collide_bumper(Sim *sim, PhysBall *pb, const Stobj *o)
     Vec contact = o->position;
     moving_spheres_contact(sim, pb->prev_pos, &pb->pos, o->prev_position, &contact, pb->radius, o->model_radius);
     Vec d = {pb->pos.x - o->position.x, pb->pos.y - o->position.y, pb->pos.z - o->position.z};
-    vec_normalize_len(sim->mu, &d);
+    vec_normalize_len(sim->game, &d);
     float push = (float)(-1.5 * (double)((d.x * pb->vel.x + d.y * pb->vel.y) + d.z * pb->vel.z));
     if ((double)push > 0.0) {
         pb->vel.x += push * d.x;
@@ -396,9 +395,9 @@ static void collide_bumper(Sim *sim, PhysBall *pb, const Stobj *o)
 
 static void collide_tape(Sim *sim, PhysBall *pb, const Stobj *o)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     GoalTape *t = &sim->tapes[o->tape];
-    Mtx m = tape_mtx(sim, o);
+    Mtx m = tape_mtx(o);
     Vec p = mtx_rigid_inv_tf_point(&m, pb->pos);
     float radius = pb->radius, radius_sq = radius * radius;
     Vec push = {0.0f, 0.0f, 0.0f};
@@ -414,7 +413,7 @@ static void collide_tape(Sim *sim, PhysBall *pb, const Stobj *o)
         d.y = n->pos.y - p.y;
         if (fabsf(d.y) > radius) continue;
         if (vec_sq_len(d) > radius_sq) continue;
-        vec_set_len(mu, &d, radius);
+        vec_set_len(game, &d, radius);
         hit = 1;
         Vec moved = {p.x + d.x, p.y + d.y, p.z + d.z};
         Vec shift = {moved.x - n->pos.x, moved.y - n->pos.y, moved.z - n->pos.z};
@@ -423,17 +422,17 @@ static void collide_tape(Sim *sim, PhysBall *pb, const Stobj *o)
         n->vel.y += shift.y;
         n->vel.z += shift.z;
         Vec kick = d;
-        vec_set_len(mu, &kick, (float)(-0.05 * (double)vec_len(mu, shift)));
+        vec_set_len(game, &kick, (float)(-0.05 * (double)vec_len(game, shift)));
         push.x += kick.x;
         push.y += kick.y;
         push.z += kick.z;
         Vec dir = n->dir;
-        vec_normalize_len(mu, &d);
+        vec_normalize_len(game, &d);
         if ((double)vec_dot(d, dir) < 0.0) d = (Vec){-d.x, -d.y, -d.z};
         dir.x = (float)((double)dir.x + 0.125 * (double)(d.x - dir.x));
         dir.y = (float)((double)dir.y + 0.125 * (double)(d.y - dir.y));
         dir.z = (float)((double)dir.z + 0.125 * (double)(d.z - dir.z));
-        vec_normalize_len(mu, &dir);
+        vec_normalize_len(game, &dir);
         n->dir = dir;
     }
     if (!hit) return;
@@ -445,9 +444,9 @@ static void collide_tape(Sim *sim, PhysBall *pb, const Stobj *o)
 
 static void collide_bag(Sim *sim, PhysBall *pb, Stobj *o)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     Vec n = {pb->pos.x - o->position.x, pb->pos.y - o->position.y, pb->pos.z - o->position.z};
-    vec_normalize_len(mu, &n);
+    vec_normalize_len(game, &n);
     Vec bag_vel = {o->position.z - o->prev_position.z, o->position.y - o->prev_position.y,
                    o->position.z - o->prev_position.z};
     Vec ball_vel = pb->vel;
@@ -471,7 +470,7 @@ static void collide_bag(Sim *sim, PhysBall *pb, Stobj *o)
     n.x += k * o->local_pos.x;
     n.y += k * o->local_pos.y;
     n.z += k * o->local_pos.z;
-    vec_normalize_len(mu, &n);
+    vec_normalize_len(game, &n);
     rel = (Vec){(bag_vel.x + o->local_vel.x) - ball_vel.x, (bag_vel.y + o->local_vel.y) - ball_vel.y,
                 (bag_vel.z + o->local_vel.z) - ball_vel.z};
     k = (float)(-2.0 * (double)vec_dot(n, rel));
@@ -541,7 +540,7 @@ static void break_tape(Sim *sim, int goal, const PhysBall *pb)
     if (!o) return;
     GoalTape *t = &sim->tapes[goal];
     if (t->broken) return;
-    Mtx m = tape_mtx(sim, o);
+    Mtx m = tape_mtx(o);
     Vec p = mtx_rigid_inv_tf_point(&m, pb->pos);
     Vec v = mtx_rigid_inv_tf_vec(&m, pb->vel);
     float best = 17.5f;
@@ -549,7 +548,7 @@ static void break_tape(Sim *sim, int goal, const PhysBall *pb)
     for (int k = 0; k < 8; k++) {
         const TapeNode *n = &t->nodes[k];
         if (!(n->flags & 4)) continue;
-        float dist = vec_len(sim->mu, (Vec){n->pos.x - p.x, n->pos.y - p.y, n->pos.z - p.z});
+        float dist = vec_len(sim->game, (Vec){n->pos.x - p.x, n->pos.y - p.y, n->pos.z - p.z});
         if (best > dist) {
             best = dist;
             at = k;
@@ -564,12 +563,12 @@ static void break_tape(Sim *sim, int goal, const PhysBall *pb)
     t->broken = 1;
 }
 
-static int line_crosses_goal(const Sim *sim, Vec start, Vec end, Vec center, S16Vec rot)
+static int line_crosses_goal(Vec start, Vec end, Vec center, S16Vec rot)
 {
     Mtx m = mtx_translation(center);
-    mtx_rotate_z(sim->mu, &m, rot.z);
-    mtx_rotate_y(sim->mu, &m, rot.y);
-    mtx_rotate_x(sim->mu, &m, rot.x);
+    mtx_rotate_z(&m, rot.z);
+    mtx_rotate_y(&m, rot.y);
+    mtx_rotate_x(&m, rot.x);
     start = mtx_rigid_inv_tf_point(&m, start);
     end = mtx_rigid_inv_tf_point(&m, end);
     if ((end.z < 0.0f && start.z < 0.0f) || (end.z > 0.0f && start.z > 0.0f)) return 0;
@@ -597,9 +596,9 @@ void goal_check(Sim *sim)
         if (pb.group != i) physball_to_group(sim, &pb, i);
         for (int j = 0; j < g->goal_count; j++, goal++) {
             const StageGoal *sg = &g->goals[j];
-            Mtx m = goal_mtx(sim, sg->pos, sg->rot);
+            Mtx m = goal_mtx(sg->pos, sg->rot);
             Vec center = mtx_tf_point(&m, (Vec){0.0f, 1.0f, 0.0f});
-            if (!line_crosses_goal(sim, pb.pos, pb.prev_pos, center, sg->rot)) continue;
+            if (!line_crosses_goal(pb.pos, pb.prev_pos, center, sg->rot)) continue;
             if (b->flags & BALL_FLAG_FALLOUT) return;
             b->flags |= BALL_FLAG_GOAL;
             b->state = BALL_STATE_GOAL_INIT;

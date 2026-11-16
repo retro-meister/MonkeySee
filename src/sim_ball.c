@@ -61,7 +61,7 @@ void ball_wait(Sim *sim)
 
 void ball_drop(Sim *sim)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     const Stage *stage = sim->stage;
     Ball *b = &sim->ball;
     begin_frame(b);
@@ -75,25 +75,25 @@ void ball_drop(Sim *sim)
     b->rot_y = wrap_s16(stage->start_rot.y - 0x4000);
     b->rot_z = 0;
     b->transform = mtx_translation(b->pos);
-    mtx_rotate_y(mu, &b->transform, b->rot_y);
-    mtx_rotate_x(mu, &b->transform, b->rot_x);
-    mtx_rotate_z(mu, &b->transform, b->rot_z);
+    mtx_rotate_y(&b->transform, b->rot_y);
+    mtx_rotate_x(&b->transform, b->rot_x);
+    mtx_rotate_z(&b->transform, b->rot_z);
     b->prev_transform = b->transform;
     b->flags |= BALL_FLAG_14;
     b->contact_offset_len = 0.0f;
     b->speed = 0.0f;
     b->contact_offset = (Vec){0.0f, 0.0f, 0.0f};
     b->spin = (Quat){0.0f, 0.0f, 0.0f, 1.0f};
-    b->ape_spin = mtx_to_quat(mu, &b->transform);
+    b->ape_spin = mtx_to_quat(game, &b->transform);
     spin_update(sim);
 }
 
 static void linear_kinematics(Sim *sim, PhysBall *pb, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw, int goal)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     Ball *b = &sim->ball;
     b->prev_pos = b->pos;
-    b->speed = vec_len(mu, b->vel);
+    b->speed = vec_len(game, b->vel);
     b->flags &= ~BALL_FLAG_5;
     Vec accel = {0.0f, -b->gravity, 0.0f};
     if (b->flags & BALL_FLAG_REVERSE_GRAVITY) accel.y = -accel.y;
@@ -102,10 +102,10 @@ static void linear_kinematics(Sim *sim, PhysBall *pb, int16_t tilt_x, int16_t ti
         float vx = b->vel.x, vz = b->vel.z;
         float sq = sum_sq2(vx, vz);
         if (sq > FLT_EPSILON) {
-            float k = (float)(1.0 / (double)mu_sqrt(mu, sq));
+            float k = (float)(1.0 / (double)mu_sqrt(game, sq));
             vx = vx * k;
             vz = vz * k;
-            float facing = vx * -mu_sin(mu, camera_yaw) + vz * -mu_sin(mu, wrap_s16(camera_yaw + 0x4000));
+            float facing = vx * -mu_sin(camera_yaw) + vz * -mu_sin(wrap_s16(camera_yaw + 0x4000));
             if ((double)facing < 0.0) {
                 float scale = (float)(1.0 + -0.65 * (double)-facing);
                 accel.x *= scale;
@@ -115,8 +115,8 @@ static void linear_kinematics(Sim *sim, PhysBall *pb, int16_t tilt_x, int16_t ti
         }
     }
     Mtx m = mtx_identity();
-    mtx_rotate_x(mu, &m, tilt_x);
-    mtx_rotate_z(mu, &m, tilt_z);
+    mtx_rotate_x(&m, tilt_x);
+    mtx_rotate_z(&m, tilt_z);
     accel = mtx_rigid_inv_tf_vec(&m, accel);
     b->vel.x += accel.x;
     b->vel.y += accel.y;
@@ -182,7 +182,7 @@ static void goal_friction(Sim *sim, const PhysBall *pb, Vec d, Vec c, const Mtx 
 
 static void rotational_kinematics(Sim *sim, const PhysBall *pb, int goal)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     Ball *b = &sim->ball;
     int contact = goal ? (double)pb->hardest_speed < 0.0 : (pb->flags & BALL_FLAG_COLLIDED) != 0;
     if (!contact) {
@@ -205,9 +205,9 @@ static void rotational_kinematics(Sim *sim, const PhysBall *pb, int goal)
     if (!goal && pb->hardest_group > 0) d = remove_platform_motion(sim, pb, d);
     Vec n = mtx_tf_vec(&sim->groups[pb->hardest_group].transform, pb->hardest_plane.normal);
     Vec c = {-n.x * b->radius, -n.y * b->radius, -n.z * b->radius};
-    Mtx m = mtx_from_rotate_y(mu, b->rot_y);
-    mtx_rotate_x(mu, &m, b->rot_x);
-    mtx_rotate_z(mu, &m, b->rot_z);
+    Mtx m = mtx_from_rotate_y(b->rot_y);
+    mtx_rotate_x(&m, b->rot_x);
+    mtx_rotate_z(&m, b->rot_z);
     c = mtx_rigid_inv_tf_vec(&m, c);
     Vec back = mtx_rigid_inv_tf_vec(&m, (Vec){-d.x, -d.y, -d.z});
     Vec axis = vec_cross(c, back);
@@ -217,25 +217,25 @@ static void rotational_kinematics(Sim *sim, const PhysBall *pb, int goal)
     b->angular_vel[1] = wrap_s16(fctiw(axis.y * k, ROUND_TOWARD_ZERO));
     b->angular_vel[2] = wrap_s16(fctiw(axis.z * k, ROUND_TOWARD_ZERO));
     if (b->flags & BALL_FLAG_GOAL_SLOWDOWN) goal_friction(sim, pb, d, c, &m);
-    if (b->radius > FLT_EPSILON && vec_len(mu, axis) != 0.0f) {
-        float len = vec_normalize_len(mu, &axis);
+    if (b->radius > FLT_EPSILON && vec_len(game, axis) != 0.0f) {
+        float len = vec_normalize_len(game, &axis);
         double turn = 10430.3779296875 * ((double)(2.0f * len) / (3.14159265 * (double)(b->radius * b->radius)));
-        b->spin = quat_from_axis_angle(mu, axis, wrap_s16(fctiw(turn, ROUND_TOWARD_ZERO)));
+        b->spin = quat_from_axis_angle(game, axis, wrap_s16(fctiw(turn, ROUND_TOWARD_ZERO)));
     }
 }
 
 static void ape_transform(Sim *sim, const PhysBall *pb)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     Ball *b = &sim->ball;
     Mtx m = mtx_from_quat(b->spin);
-    mtx_normalize_basis(mu, &m);
+    mtx_normalize_basis(game, &m);
     m = mtx_mult(&b->transform, &m);
     m.m[0][3] = b->pos.x;
     m.m[1][3] = b->pos.y;
     m.m[2][3] = b->pos.z;
     b->transform = m;
-    mtx_to_euler_yxz(mu, &m, &b->rot_y, &b->rot_x, &b->rot_z);
+    mtx_to_euler_yxz(game, &m, &b->rot_y, &b->rot_x, &b->rot_z);
     b->hardest_speed = pb->hardest_speed;
     if ((b->flags & BALL_FLAG_COLLIDED) && pb->hardest_speed < -0.11f) b->flags |= BALL_FLAG_HARD_HIT;
     if (pb->hardest_speed < -0.15f) b->flags |= BALL_FLAG_5;
@@ -250,10 +250,10 @@ static void ape_transform(Sim *sim, const PhysBall *pb)
 
 static void spin_update(Sim *sim)
 {
-    const MathUtil *mu = sim->mu;
+    int game = sim->game;
     Ball *b = &sim->ball;
     Vec up = {0.0f, 1.0f, 0.0f}, ex = {1.0f, 0.0f, 0.0f}, ez = {0.0f, 0.0f, 1.0f};
-    b->contact_offset_len = vec_len(mu, b->contact_offset);
+    b->contact_offset_len = vec_len(game, b->contact_offset);
     Vec now = mtx_tf_vec(&b->transform, up);
     Vec now_x = mtx_tf_vec(&b->transform, ex);
     Vec now_z = mtx_tf_vec(&b->transform, ez);
@@ -263,20 +263,20 @@ static void spin_update(Sim *sim)
     Vec before = mtx_tf_vec(&b->prev_transform, up);
     Vec before_x = mtx_tf_vec(&b->prev_transform, ex);
     Vec before_z = mtx_tf_vec(&b->prev_transform, ez);
-    float least = vec_dot_normalized(mu, before, now);
-    float dot = vec_dot_normalized(mu, before_x, now_x);
+    float least = vec_dot_normalized(game, before, now);
+    float dot = vec_dot_normalized(game, before_x, now_x);
     if (least > dot) {
         least = dot;
         before = before_x;
         now = now_x;
     }
-    dot = vec_dot_normalized(mu, before_z, now_z);
+    dot = vec_dot_normalized(game, before_z, now_z);
     if (least > dot) {
         least = dot;
         before = before_z;
         now = now_z;
     }
-    if (least > -0.9998f && least < 0.9998f) b->ape_spin = quat_from_dirs(mu, before, now);
+    if (least > -0.9998f && least < 0.9998f) b->ape_spin = quat_from_dirs(game, before, now);
     else b->ape_spin = (Quat){0.0f, 0.0f, 0.0f, 1.0f};
 }
 

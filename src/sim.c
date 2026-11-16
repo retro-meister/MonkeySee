@@ -3,13 +3,13 @@
 
 #include "sim.h"
 
-const char *sim_init(Sim *sim, const MathUtil *mu, const Stage *stage)
+const char *sim_init(Sim *sim, int game, const Stage *stage)
 {
     memset(sim, 0, sizeof *sim);
-    if (stage->game != GAME_SMB1) return "only SMB1 can be simulated so far";
+    if (game != GAME_SMB1) return "only SMB1 can be simulated so far";
     if (stage->stage_id == 92) return "Bonus Wave's moving floor can't be simulated yet";
-    if (stage->has_button_animation) return "button-controlled stage animation can't be simulated yet";
-    sim->mu = mu;
+    if (stage->has_race_data) return "Monkey Race stage data can't be simulated yet";
+    sim->game = game;
     sim->stage = stage;
     static const int bonus_stages[] = {91, 92, 93, 94, 95, 134};
     for (size_t i = 0; i < sizeof bonus_stages / sizeof bonus_stages[0]; i++)
@@ -78,8 +78,8 @@ void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z)
         b->flags |= BALL_FLAG_NO_GRAVITY | BALL_FLAG_GOAL_SLOWDOWN;
     }
     Mtx tilt = mtx_identity();
-    mtx_rotate_x(sim->mu, &tilt, tilt_x);
-    mtx_rotate_z(sim->mu, &tilt, tilt_z);
+    mtx_rotate_x(&tilt, tilt_x);
+    mtx_rotate_z(&tilt, tilt_z);
     sim->world_down = mtx_rigid_inv_tf_vec(&tilt, (Vec){0.0f, -1.0f, 0.0f});
     stage_animate(sim, sim->stage_timer);
     ball_step(sim, tilt_x, tilt_z, sim->camera.yaw);
