@@ -15,12 +15,22 @@ PhysBall physball_from_ball(const Ball *b)
     pb.radius = b->radius;
     pb.gravity = b->gravity;
     pb.restitution = b->restitution;
+    pb.friction = 0.01f;
     return pb;
+}
+
+static void spin_update(Sim *sim);
+
+static void begin_frame(Ball *b)
+{
+    b->prev_transform = b->transform;
+    b->prev_flags = b->flags;
+    b->flags &= ~(BALL_FLAG_COLLIDED | BALL_FLAG_HARD_HIT);
+    b->flags &= ~(BALL_FLAG_HIT_EARLY | BALL_FLAG_HIT_HARDEST | BALL_FLAG_HIT_HARD | BALL_FLAG_HIT_MEDIUM | BALL_FLAG_HIT_SOFT);
 }
 
 void ball_ready(Sim *sim)
 {
-    const MathUtil *mu = sim->mu;
     const Stage *stage = sim->stage;
     Ball *b = &sim->ball;
     memset(b, 0, sizeof *b);
@@ -31,9 +41,35 @@ void ball_ready(Sim *sim)
     b->pos.y = (float)((double)stage->start_pos.y + 0.5 * (24.0 * (24.0 * (double)b->gravity)));
     b->pos.z = stage->start_pos.z;
     b->prev_pos = b->pos;
+    b->transform = mtx_translation(b->pos);
+    b->spin = (Quat){0.0f, 0.0f, 0.0f, 1.0f};
+    b->ape_spin = b->spin;
+    spin_update(sim);
+}
+
+void ball_wait(Sim *sim)
+{
+    Ball *b = &sim->ball;
+    begin_frame(b);
+    b->vel = (Vec){0.0f, 0.0f, 0.0f};
+    b->angular_vel[0] = 0;
+    b->angular_vel[1] = 0;
+    b->angular_vel[2] = 0;
+    spin_update(sim);
+}
+
+void ball_drop(Sim *sim)
+{
+    const MathUtil *mu = sim->mu;
+    const Stage *stage = sim->stage;
+    Ball *b = &sim->ball;
+    begin_frame(b);
+    b->prev_pos = b->pos;
     float frames = (float)SIM_READY_FRAMES;
     float fall = (stage->start_pos.y - b->pos.y) / frames;
+    b->vel.x = 0.0f;
     b->vel.y = (float)(0.5 * (double)(b->gravity * frames) + (double)fall);
+    b->vel.z = 0.0f;
     b->rot_x = 0x2000;
     b->rot_y = wrap_s16(stage->start_rot.y - 0x4000);
     b->rot_z = 0;
@@ -42,9 +78,13 @@ void ball_ready(Sim *sim)
     mtx_rotate_x(mu, &b->transform, b->rot_x);
     mtx_rotate_z(mu, &b->transform, b->rot_z);
     b->prev_transform = b->transform;
-    b->flags = BALL_FLAG_14;
+    b->flags |= BALL_FLAG_14;
+    b->contact_offset_len = 0.0f;
+    b->speed = 0.0f;
+    b->contact_offset = (Vec){0.0f, 0.0f, 0.0f};
     b->spin = (Quat){0.0f, 0.0f, 0.0f, 1.0f};
     b->ape_spin = mtx_to_quat(mu, &b->transform);
+    spin_update(sim);
 }
 
 static void linear_kinematics(Sim *sim, PhysBall *pb, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw)
@@ -85,7 +125,6 @@ static void linear_kinematics(Sim *sim, PhysBall *pb, int16_t tilt_x, int16_t ti
     b->pos.z += b->vel.z;
 
     *pb = physball_from_ball(b);
-    pb->friction = 0.01f;
     collide_ball_with_stage(sim, pb);
     if (pb->flags & BALL_FLAG_COLLIDED) b->flags |= BALL_FLAG_COLLIDED;
     b->pos = pb->pos;
@@ -171,6 +210,13 @@ static void ape_transform(Sim *sim, const PhysBall *pb)
     b->hardest_speed = pb->hardest_speed;
     if ((b->flags & BALL_FLAG_COLLIDED) && pb->hardest_speed < -0.11f) b->flags |= BALL_FLAG_HARD_HIT;
     if (pb->hardest_speed < -0.15f) b->flags |= BALL_FLAG_5;
+    if ((b->flags & BALL_FLAG_COLLIDED) && (double)pb->hardest_speed < -0.054999999701976776) {
+        if (sim->stage_timer + 1 < 0xF0) b->flags |= BALL_FLAG_HIT_EARLY;
+        else if ((double)pb->hardest_speed < -0.18699999898672104) b->flags |= BALL_FLAG_HIT_HARDEST;
+        else if ((double)pb->hardest_speed < -0.14299999922513962) b->flags |= BALL_FLAG_HIT_HARD;
+        else if ((double)pb->hardest_speed < -0.098999999463558197) b->flags |= BALL_FLAG_HIT_MEDIUM;
+        else b->flags |= BALL_FLAG_HIT_SOFT;
+    }
 }
 
 static void spin_update(Sim *sim)
@@ -209,10 +255,7 @@ void ball_step(Sim *sim, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw)
 {
     Ball *b = &sim->ball;
     PhysBall pb;
-    b->prev_transform = b->transform;
-    b->prev_flags = b->flags;
-    b->flags &= ~(BALL_FLAG_COLLIDED | BALL_FLAG_HARD_HIT);
-    b->flags &= ~(0x1Fu << 27);
+    begin_frame(b);
     linear_kinematics(sim, &pb, tilt_x, tilt_z, camera_yaw);
     rotational_kinematics(sim, &pb);
     ape_transform(sim, &pb);

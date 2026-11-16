@@ -13,6 +13,6 @@ typedef struct {
     uint32_t sim_flags;
 } Mismatch;
 
-int verify_replay(Sim *sim, const Replay *replay, Mismatch *mismatch);
+const char *verify_replay(Sim *sim, const Replay *replay, int *verified, Mismatch *mismatch);
 
 #endif

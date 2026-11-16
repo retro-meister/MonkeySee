@@ -13,6 +13,7 @@
 #define FILE_GROUPS 0x0C
 #define FILE_START 0x10
 #define FILE_FALLOUT 0x14
+#define SMB1_FILE_BUTTON_ANIMATION 0x78
 
 #define START_POS 0x00
 #define START_ROT 0x0C
@@ -462,6 +463,7 @@ static const char *parse_stage(Reader *r, Stage *stage)
     stage->start_rot = read_s16vec(r, start + START_ROT);
     stage->has_fallout = fallout != 0;
     if (fallout) stage->fallout_y = read_f32(r, fallout);
+    if (stage->game == GAME_SMB1) stage->has_button_animation = read_u32(r, SMB1_FILE_BUTTON_ANIMATION) != 0;
 
     uint32_t group_size = stage->game == GAME_SMB2 ? SMB2_GROUP_SIZE : SMB1_GROUP_SIZE;
     if (group_count < 0 || !in_range(r, groups, (size_t)group_count * group_size)) return "stage file is corrupt";

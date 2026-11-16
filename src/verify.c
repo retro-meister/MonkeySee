@@ -1,6 +1,8 @@
 #include "verify.h"
 
-#define VERIFY_FLAGS (BALL_FLAG_COLLIDED | BALL_FLAG_FALLOUT)
+#define VERIFY_FLAGS                                                                                         \
+    (BALL_FLAG_COLLIDED | BALL_FLAG_EDGE | BALL_FLAG_HARD_HIT | BALL_FLAG_5 | BALL_FLAG_FALLOUT | BALL_FLAG_HIT_EARLY |      \
+     BALL_FLAG_HIT_HARDEST | BALL_FLAG_HIT_HARD | BALL_FLAG_HIT_MEDIUM | BALL_FLAG_HIT_SOFT)
 
 #define POSITION_SCALE 16383.5f
 #define POSITION_STEP 0.00006103702f
@@ -27,10 +29,11 @@ static int8_t encode_hardest_speed(float speed)
     return (int8_t)v;
 }
 
-int verify_replay(Sim *sim, const Replay *r, Mismatch *mismatch)
+const char *verify_replay(Sim *sim, const Replay *r, int *verified, Mismatch *mismatch)
 {
     float recon[3] = {r->start[0], r->start[1], r->start[2]};
-    sim_ready(sim);
+    const char *err = sim_ready(sim, r->stage_timer - r->frame_count);
+    if (err) return err;
     for (int i = 0; i < r->frame_count; i++) {
         const ReplayFrame *f = &r->frames[i];
         sim_step(sim, f->tilt_x, f->tilt_z);
@@ -54,9 +57,11 @@ int verify_replay(Sim *sim, const Replay *r, Mismatch *mismatch)
             }
             mismatch->sim_hardest_speed = hardest;
             mismatch->sim_flags = b->flags;
-            return i;
+            *verified = i;
+            return NULL;
         }
         for (int k = 0; k < 3; k++) recon[k] = recon[k] + POSITION_STEP * (float)f->dpos[k];
     }
-    return r->frame_count;
+    *verified = r->frame_count;
+    return NULL;
 }

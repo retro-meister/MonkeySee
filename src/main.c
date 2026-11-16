@@ -243,12 +243,13 @@ static int verify_one(const char *iso_path, const Replay *r)
 
     int code = EXIT_ERROR;
     Sim sim;
+    Mismatch m;
+    int verified = 0;
     err = sim_init(&sim, &mu, &stage);
+    if (!err) err = verify_replay(&sim, r, &verified, &m);
     if (err) {
         fprintf(stderr, "monkeysee: %s\n", err);
     } else {
-        Mismatch m;
-        int verified = verify_replay(&sim, r, &m);
         printf("%s: %d/%d frames verified\n", r->label, verified, r->frame_count);
         code = EXIT_OK;
         if (verified < r->frame_count) {

@@ -2,6 +2,20 @@
 
 #include "sim.h"
 
+static int16_t yaw_toward(const MathUtil *mu, Vec from, Vec to)
+{
+    return wrap_s16(mu_atan2(mu, to.x - from.x, to.z - from.z) - 0x8000);
+}
+
+int16_t camera_ready_yaw(const Sim *sim)
+{
+    const Stage *stage = sim->stage;
+    Vec look = {stage->start_pos.x, (float)((double)stage->start_pos.y + 0.5), stage->start_pos.z};
+    Mtx m = mtx_translation(look);
+    mtx_rotate_y(sim->mu, &m, stage->start_rot.y);
+    return yaw_toward(sim->mu, mtx_tf_point(&m, (Vec){0.0f, 1.0f, 3.0f}), look);
+}
+
 void camera_init(Sim *sim, int16_t start_yaw)
 {
     const MathUtil *mu = sim->mu;
@@ -13,8 +27,7 @@ void camera_init(Sim *sim, int16_t start_yaw)
     c->eye = mtx_tf_point(&m, (Vec){0.0f, 1.0f, 3.0f});
     c->boom = mtx_tf_point(&m, (Vec){0.0f, 0.0f, 3.0f});
     c->eye_vel = (Vec){0.0f, 0.0f, 0.0f};
-    Vec d = {c->look.x - c->eye.x, c->look.y - c->eye.y, c->look.z - c->eye.z};
-    c->yaw = wrap_s16(mu_atan2(mu, d.x, d.z) - 0x8000);
+    c->yaw = yaw_toward(mu, c->eye, c->look);
     c->pitch = 0;
     c->yaw_turn = 0;
 }
@@ -87,8 +100,7 @@ void camera_fallout(Sim *sim)
     c->eye.y += c->eye_vel.y;
     c->eye.z += c->eye_vel.z;
     c->look = b->pos;
-    Vec d = {c->look.x - c->eye.x, c->look.y - c->eye.y, c->look.z - c->eye.z};
-    c->yaw = wrap_s16(mu_atan2(sim->mu, d.x, d.z) - 0x8000);
+    c->yaw = yaw_toward(sim->mu, c->eye, c->look);
 }
 
 static Mtx ape_spin(Sim *sim)
@@ -164,6 +176,25 @@ static void ape_upright_fall(Sim *sim, Mtx *m)
     *m = mtx_mult(&r, m);
 }
 
+static void ape_check_edge(Sim *sim, const Mtx *m, int ground, Vec below)
+{
+    static const Vec feet[4] = {{0.3f, 0.0f, 0.0f}, {-0.25f, 0.0f, 0.0f}, {0.1f, 0.0f, -0.2f}, {0.1f, 0.0f, 0.2f}};
+    const MathUtil *mu = sim->mu;
+    Ball *b = &sim->ball;
+    Vec side = mtx_tf_vec(m, (Vec){1.0f, 0.0f, 0.0f});
+    Mtx t = mtx_translation(b->pos);
+    mtx_rotate_y(mu, &t, wrap_s16(-mu_atan2(mu, side.z, side.x) - 0x8000));
+    b->flags &= ~BALL_FLAG_EDGE;
+    for (int i = 0; i < 4; i++) {
+        Vec hit;
+        int found = raycast_stage_down(sim, mtx_tf_point(&t, feet[i]), &hit, 0);
+        if (!found || (ground && (double)hit.y < (double)below.y - 1.0)) {
+            b->flags |= BALL_FLAG_EDGE;
+            break;
+        }
+    }
+}
+
 void ape_init(Sim *sim, int16_t start_yaw)
 {
     Mtx m = mtx_identity();
@@ -178,7 +209,8 @@ void ape_step(Sim *sim)
     Ball *b = &sim->ball;
     Ape *a = &sim->ape;
     a->flags &= ~0x13u;
-    int ground = raycast_stage_down(sim, b->pos, 0, 0);
+    Vec below;
+    int ground = raycast_stage_down(sim, b->pos, &below, 0);
     if (!ground && b->vel.y < -0.16203702986240387f) a->flags |= 2;
     else if (vec_len(mu, b->contact_offset) < 0.00027777777f) a->flags |= 1;
     int turn = (b->flags & BALL_FLAG_GOAL) || !(a->flags & 3);
@@ -190,6 +222,7 @@ void ape_step(Sim *sim)
         mtx_normalize_basis(mu, &m);
         if (a->flags & 2) ape_upright_fall(sim, &m);
     }
+    ape_check_edge(sim, &m, ground, below);
     a->orientation = mtx_to_quat(mu, &m);
 }
 

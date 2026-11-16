@@ -295,7 +295,7 @@ static void collide_cylinder(const Sim *sim, PhysBall *b, const StageCylinder *c
     collide_ball_with_plane(sim, b, &plane);
 }
 
-static void move_ball_to_group(const Sim *sim, PhysBall *b, int group)
+void physball_to_group(const Sim *sim, PhysBall *b, int group)
 {
     if (b->group > 0) {
         const GroupState *g = &sim->groups[b->group];
@@ -340,7 +340,7 @@ void collide_ball_with_stage(const Sim *sim, PhysBall *b)
     const Stage *stage = sim->stage;
     for (int id = 0; id < stage->group_count; id++) {
         const StageGroup *g = &stage->groups[id];
-        if (id != b->group) move_ball_to_group(sim, b, id);
+        if (id != b->group) physball_to_group(sim, b, id);
         const int16_t *cell = 0;
         int count = grid_cell(g, b->pos.x, b->pos.z, &cell);
         for (int i = 0; i < count; i++) collide_triangle_face(sim, b, &g->triangles[cell[i]]);
@@ -350,7 +350,7 @@ void collide_ball_with_stage(const Sim *sim, PhysBall *b)
         for (int i = 0; i < g->sphere_count; i++) collide_sphere(sim, b, &g->spheres[i]);
         for (int i = 0; i < g->cylinder_count; i++) collide_cylinder(sim, b, &g->cylinders[i]);
     }
-    if (b->group != 0) move_ball_to_group(sim, b, 0);
+    if (b->group != 0) physball_to_group(sim, b, 0);
 }
 
 static int raycast_triangle(const Sim *sim, Vec *pos, Vec dir, const StageTriangle *t)
@@ -508,7 +508,7 @@ int ball_fell_out(const Sim *sim, const Ball *ball)
     PhysBall pb = physball_from_ball(ball);
     for (int id = 0; id < stage->group_count; id++) {
         const StageGroup *g = &stage->groups[id];
-        if (id != pb.group) move_ball_to_group(sim, &pb, id);
+        if (id != pb.group) physball_to_group(sim, &pb, id);
         for (int i = 0; i < g->fallout_volume_count; i++) {
             const StageFalloutVolume *v = &g->fallout_volumes[i];
             Mtx m = object_mtx(sim, v->pos, v->rot);

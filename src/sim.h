@@ -9,9 +9,12 @@
 #include "vec.h"
 
 #define SIM_READY_FRAMES 23
+#define SIM_MAX_STOBJS 128
+#define SIM_MAX_BANANAS 256
 
 enum {
     BALL_FLAG_COLLIDED = 1 << 0,
+    BALL_FLAG_EDGE = 1 << 1,
     BALL_FLAG_HARD_HIT = 1 << 2,
     BALL_FLAG_5 = 1 << 5,
     BALL_FLAG_NO_GRAVITY = 1 << 8,
@@ -21,6 +24,11 @@ enum {
     BALL_FLAG_GOAL = 1 << 12,
     BALL_FLAG_14 = 1 << 14,
     BALL_FLAG_16 = 1 << 16,
+    BALL_FLAG_HIT_EARLY = 1 << 27,
+    BALL_FLAG_HIT_HARDEST = 1 << 28,
+    BALL_FLAG_HIT_HARD = 1 << 29,
+    BALL_FLAG_HIT_MEDIUM = 1 << 30,
+    BALL_FLAG_HIT_SOFT = 1u << 31,
 };
 
 typedef struct {
@@ -44,6 +52,10 @@ typedef struct {
 } PhysBall;
 
 typedef struct {
+    Vec pos;
+    Vec prev_pos;
+    S16Vec rot;
+    S16Vec prev_rot;
     Mtx transform;
     Mtx prev_transform;
 } GroupState;
@@ -88,6 +100,13 @@ typedef struct {
 } Ape;
 
 typedef struct {
+    int group;
+    Vec pos;
+    float radius;
+    int collectable;
+} Banana;
+
+typedef struct {
     const MathUtil *mu;
     const Stage *stage;
     GroupState *groups;
@@ -96,22 +115,37 @@ typedef struct {
     Camera camera;
     Ape ape;
     int frame;
+    int stage_timer;
+    int stobj_count;
+    int stobj_groups[SIM_MAX_STOBJS];
+    int banana_count;
+    Banana bananas[SIM_MAX_BANANAS];
 } Sim;
 
 const char *sim_init(Sim *sim, const MathUtil *mu, const Stage *stage);
 void sim_free(Sim *sim);
-void sim_ready(Sim *sim);
+const char *sim_ready(Sim *sim, int stage_timer);
 void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z);
 
+void stage_reset(Sim *sim);
+void stage_animate(Sim *sim, int timer);
+
 void ball_ready(Sim *sim);
+void ball_wait(Sim *sim);
+void ball_drop(Sim *sim);
 void ball_step(Sim *sim, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw);
 PhysBall physball_from_ball(const Ball *b);
 
+void objects_reset(Sim *sim);
+void objects_collide(Sim *sim);
+
+void physball_to_group(const Sim *sim, PhysBall *b, int group);
 void collide_ball_with_stage(const Sim *sim, PhysBall *b);
 void collide_ball_with_plane(const Sim *sim, PhysBall *b, const ColiPlane *plane);
 int raycast_stage_down(const Sim *sim, Vec pos, Vec *hit, Vec *normal);
 int ball_fell_out(const Sim *sim, const Ball *ball);
 
+int16_t camera_ready_yaw(const Sim *sim);
 void camera_init(Sim *sim, int16_t start_yaw);
 void camera_level(Sim *sim);
 void camera_fallout(Sim *sim);

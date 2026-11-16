@@ -15,6 +15,8 @@ add_executable(monkeysee
     src/sim.c
     src/sim_ball.c
     src/sim_collide.c
+    src/sim_stage.c
+    src/sim_objects.c
     src/sim_camera.c
     src/verify.c
 )

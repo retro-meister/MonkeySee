@@ -142,6 +142,7 @@ typedef struct {
     S16Vec start_rot;
     int has_fallout;
     float fallout_y;
+    int has_button_animation;
     int group_count;
     StageGroup *groups;
 } Stage;
