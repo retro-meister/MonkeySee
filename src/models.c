@@ -17,6 +17,26 @@
 #define SMB2_COMMON_BUTTON 0x5C
 #define SMB2_COMMON_BUMPER 100
 #define SMB2_COMMON_JAMABAR 0x66
+#define MODEL_BOUND_CENTER 0x08
+#define MODEL_BOUND_RADIUS 0x14
+#define MODEL_HEADER_SIZE 0x18
+#define REL_MODULE_ID 0x00
+#define REL_SECTIONS 0x10
+#define REL_IMPORTS 0x28
+#define REL_IMPORT_SIZE 0x2C
+#define REL_HEADER_SIZE 0x30
+#define REL_SECTION_SIZE 8
+#define REL_IMPORT_ENTRY_SIZE 8
+#define REL_IMPORT_MODULE 0x00
+#define REL_IMPORT_RELOCATIONS 0x04
+#define REL_RELOC_SIZE 8
+#define REL_RELOC_OFFSET 0x00
+#define REL_RELOC_TYPE 0x02
+#define REL_RELOC_SECTION 0x03
+#define REL_RELOC_ADDEND 0x04
+#define R_PPC_ADDR32 1
+#define R_DOLPHIN_SECTION 202
+#define R_DOLPHIN_END 203
 #define SMB2_REL_DATA_SECTION 5
 #define SMB2_REL_STAGE_THEMES 0x30DE8
 #define SMB2_REL_THEME_BG_NAMES 0x30BE4
@@ -46,6 +66,13 @@ static void gma_load(Iso *iso, const char *path, int compressed, Gma *gma)
     free(raw);
 }
 
+static void read_bound(const uint8_t *m, ModelBound *bound)
+{
+    const uint8_t *c = m + MODEL_BOUND_CENTER;
+    bound->center = (Vec){bef32(c), bef32(c + 4), bef32(c + 8)};
+    bound->radius = bef32(m + MODEL_BOUND_RADIUS);
+}
+
 static int gma_model(const Gma *gma, int index, ModelBound *bound)
 {
     const uint8_t *d = gma->data;
@@ -54,10 +81,9 @@ static int gma_model(const Gma *gma, int index, ModelBound *bound)
     uint32_t count = be32(d), base = be32(d + 4);
     if (index < 0 || (uint32_t)index >= count || 8 + 8 * (size_t)count > n) return 0;
     uint32_t offset = be32(d + 8 + 8 * (size_t)index);
-    if (offset == 0xFFFFFFFFu || (size_t)base + offset + 24 > n) return 0;
+    if (offset == 0xFFFFFFFFu || (size_t)base + offset + MODEL_HEADER_SIZE > n) return 0;
     const uint8_t *m = d + base + offset;
-    bound->center = (Vec){bef32(m + 8), bef32(m + 12), bef32(m + 16)};
-    bound->radius = bef32(m + 20);
+    read_bound(m, bound);
     return 1;
 }
 
@@ -96,10 +122,9 @@ static int nl_model(const Gma *nl, int index, ModelBound *bound)
     size_t n = nl->size;
     if (!d || 8 + 4 * (size_t)index > n) return 0;
     uint32_t offset = be32(d + 4 + 4 * (size_t)index);
-    if ((size_t)offset + 24 > n) return 0;
+    if ((size_t)offset + MODEL_HEADER_SIZE > n) return 0;
     const uint8_t *m = d + offset;
-    bound->center = (Vec){bef32(m + 8), bef32(m + 12), bef32(m + 16)};
-    bound->radius = bef32(m + 20);
+    read_bound(m, bound);
     return 1;
 }
 
@@ -134,28 +159,32 @@ static const char *background_name_smb2(Iso *iso, int stage_id, char *name, size
     const char *err = iso_read_file(iso, "/mkb2.main_loop.rel", &rel, &size);
     if (err) return err;
     err = "main_loop.rel has an unexpected layout";
-    if (size < 0x30 || stage_id < 0 || stage_id >= SMB2_STAGE_COUNT) goto done;
-    uint32_t module = be32(rel), sections = be32(rel + 0x10), imports = be32(rel + 0x28), import_size = be32(rel + 0x2C);
-    if ((size_t)sections + 8 * (SMB2_REL_DATA_SECTION + 1) > size || (size_t)imports + import_size > size) goto done;
-    uint32_t data = be32(rel + sections + 8 * SMB2_REL_DATA_SECTION) & ~1u;
+    if (size < REL_HEADER_SIZE || stage_id < 0 || stage_id >= SMB2_STAGE_COUNT) goto done;
+    uint32_t module = be32(rel + REL_MODULE_ID), sections = be32(rel + REL_SECTIONS);
+    uint32_t imports = be32(rel + REL_IMPORTS), import_size = be32(rel + REL_IMPORT_SIZE);
+    if ((size_t)sections + REL_SECTION_SIZE * (SMB2_REL_DATA_SECTION + 1) > size || (size_t)imports + import_size > size)
+        goto done;
+    uint32_t data = be32(rel + sections + REL_SECTION_SIZE * SMB2_REL_DATA_SECTION) & ~1u;
     if ((size_t)data + SMB2_REL_STAGE_THEMES + SMB2_STAGE_COUNT > size) goto done;
     uint32_t target = SMB2_REL_THEME_BG_NAMES + 4 * rel[data + SMB2_REL_STAGE_THEMES + stage_id];
-    for (uint32_t k = 0; k + 8 <= import_size; k += 8) {
-        if (be32(rel + imports + k) != module) continue;
-        uint32_t at = be32(rel + imports + k + 4), offset = 0;
+    for (uint32_t k = 0; k + REL_IMPORT_ENTRY_SIZE <= import_size; k += REL_IMPORT_ENTRY_SIZE) {
+        const uint8_t *import = rel + imports + k;
+        if (be32(import + REL_IMPORT_MODULE) != module) continue;
+        uint32_t at = be32(import + REL_IMPORT_RELOCATIONS), offset = 0;
         int section = 0;
-        for (; (size_t)at + 8 <= size; at += 8) {
+        for (; (size_t)at + REL_RELOC_SIZE <= size; at += REL_RELOC_SIZE) {
             const uint8_t *r = rel + at;
-            if (r[2] == 203) break;
-            if (r[2] == 202) {
-                section = r[3];
+            if (r[REL_RELOC_TYPE] == R_DOLPHIN_END) break;
+            if (r[REL_RELOC_TYPE] == R_DOLPHIN_SECTION) {
+                section = r[REL_RELOC_SECTION];
                 offset = 0;
                 continue;
             }
-            offset += be16(r);
-            if (section != SMB2_REL_DATA_SECTION || offset != target || r[2] != 1) continue;
-            if ((size_t)sections + 8 * (size_t)r[3] + 8 > size) goto done;
-            size_t s = (size_t)(be32(rel + sections + 8 * (size_t)r[3]) & ~1u) + be32(r + 4);
+            offset += be16(r + REL_RELOC_OFFSET);
+            if (section != SMB2_REL_DATA_SECTION || offset != target || r[REL_RELOC_TYPE] != R_PPC_ADDR32) continue;
+            size_t entry = (size_t)sections + REL_SECTION_SIZE * (size_t)r[REL_RELOC_SECTION];
+            if (entry + REL_SECTION_SIZE > size) goto done;
+            size_t s = (size_t)(be32(rel + entry) & ~1u) + be32(r + REL_RELOC_ADDEND);
             if (s >= size || !memchr(rel + s, 0, size - s) || strlen((const char *)rel + s) >= name_size) goto done;
             strcpy(name, (const char *)rel + s);
             err = NULL;
