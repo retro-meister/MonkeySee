@@ -46,6 +46,51 @@ static int same_tilt(Tilt tilt, const ReplayFrame *frame)
            (((uint16_t)tilt.z ^ (uint16_t)frame->tilt_z) & frame->tilt_z_mask) == 0;
 }
 
+static int choose_candidate(Sim *sim, Sim *trial, Sim *selected, World *world, const ReplayFrame *f, int damaged_save,
+                            const StickInput *candidates, int count, float recon[3], Mismatch *mismatch,
+                            RecoveredFrame *out)
+{
+    World selected_world = *world;
+    float selected_recon[3];
+    int selected_damaged = mismatch->damaged_rotations;
+    Mismatch failure = *mismatch;
+    int matches = 0;
+    for (int c = 0; c < count; c++) {
+        sim_copy(trial, sim);
+        World next = *world;
+        world_step(sim->game, &next, sim->camera.yaw, candidates[c], 1);
+        sim_step_world(trial, &next);
+        float next_recon[3] = {recon[0], recon[1], recon[2]};
+        Mismatch result = *mismatch;
+        if (!verify_frame(sim->game, damaged_save, &trial->recorded, f, next_recon, &result)) {
+            if (c == 0) failure = result;
+            continue;
+        }
+        if (++matches > 1) continue;
+        sim_copy(selected, trial);
+        selected_world = next;
+        selected_damaged = result.damaged_rotations;
+        memcpy(selected_recon, next_recon, sizeof selected_recon);
+        out->stick = candidates[c];
+    }
+    out->candidates = matches;
+    if (!matches) {
+        *mismatch = failure;
+        return 0;
+    }
+    if (matches > 1) {
+        mismatch->kind = MISMATCH_AMBIGUOUS;
+        mismatch->candidates = matches;
+        return 0;
+    }
+    sim_copy(sim, selected);
+    mismatch->damaged_rotations = selected_damaged;
+    memcpy(recon, selected_recon, sizeof selected_recon);
+    *world = selected_world;
+    out->tilt = world->tilt;
+    return 1;
+}
+
 static const char *recover_smb2(Sim *sim, const Replay *r, RecoveredFrame *frames, int ready_frames,
                                int *recovered, Mismatch *mismatch)
 {
@@ -53,10 +98,9 @@ static const char *recover_smb2(Sim *sim, const Replay *r, RecoveredFrame *frame
     *mismatch = (Mismatch){0};
     const char *err = sim_ready_duration(sim, r->stage_timer - r->frame_count, ready_frames);
     if (err) return err;
-    Sim trial, selected;
+    Sim trial = {0}, selected = {0};
     err = sim_clone(&trial, sim);
     if (!err) err = sim_clone(&selected, sim);
-    else selected.groups = NULL;
     if (err) {
         sim_free(&trial);
         sim_free(&selected);
@@ -80,62 +124,23 @@ static const char *recover_smb2(Sim *sim, const Replay *r, RecoveredFrame *frame
             out->tilt = world.tilt;
             out->candidates = 121 * 121;
             if (!same_tilt(world.tilt, f)) { mismatch->kind = MISMATCH_TILT; break; }
-            sim_step_world(sim, &world);
-            if (!verify_frame(sim->game, !r->crc_ok, &sim->recorded, f, recon, mismatch)) break;
-            *recovered = i + 1;
-            continue;
-        }
-        int count = recover_sticks_smb2(sim->game, sim->camera.yaw, world.up, (Tilt){f->tilt_x, f->tilt_z},
-                                        f->tilt_z_mask, candidates, 121 * 121);
-        out->candidates = count;
-        if (!count) { mismatch->kind = MISMATCH_TILT; break; }
-        if (count == 1) {
+        } else {
+            int count = recover_sticks_smb2(sim->game, sim->camera.yaw, world.up, (Tilt){f->tilt_x, f->tilt_z},
+                                            f->tilt_z_mask, candidates, 121 * 121);
+            out->candidates = count;
+            if (!count) { mismatch->kind = MISMATCH_TILT; break; }
+            if (count > 1) {
+                if (!choose_candidate(sim, &trial, &selected, &world, f, !r->crc_ok, candidates, count, recon, mismatch, out))
+                    break;
+                *recovered = i + 1;
+                continue;
+            }
             out->stick = candidates[0];
             world_step(sim->game, &world, sim->camera.yaw, out->stick, 1);
             out->tilt = world.tilt;
-            sim_step_world(sim, &world);
-            if (!verify_frame(sim->game, !r->crc_ok, &sim->recorded, f, recon, mismatch)) break;
-            *recovered = i + 1;
-            continue;
         }
-        World selected_world = world;
-        float selected_recon[3];
-        int selected_damaged = mismatch->damaged_rotations;
-        Mismatch failure = *mismatch;
-        int matches = 0;
-        for (int c = 0; c < count; c++) {
-            sim_copy(&trial, sim);
-            World next = world;
-            world_step(sim->game, &next, sim->camera.yaw, candidates[c], 1);
-            sim_step_world(&trial, &next);
-            float next_recon[3] = {recon[0], recon[1], recon[2]};
-            Mismatch result = *mismatch;
-            if (!verify_frame(sim->game, !r->crc_ok, &trial.recorded, f, next_recon, &result)) {
-                if (c == 0) failure = result;
-                continue;
-            }
-            if (++matches > 1) continue;
-            sim_copy(&selected, &trial);
-            selected_world = next;
-            selected_damaged = result.damaged_rotations;
-            memcpy(selected_recon, next_recon, sizeof selected_recon);
-            out->stick = candidates[c];
-        }
-        out->candidates = matches;
-        if (!matches) {
-            *mismatch = failure;
-            break;
-        }
-        if (matches > 1) {
-            mismatch->kind = MISMATCH_AMBIGUOUS;
-            mismatch->candidates = matches;
-            break;
-        }
-        sim_copy(sim, &selected);
-        mismatch->damaged_rotations = selected_damaged;
-        memcpy(recon, selected_recon, sizeof recon);
-        world = selected_world;
-        out->tilt = world.tilt;
+        sim_step_world(sim, &world);
+        if (!verify_frame(sim->game, !r->crc_ok, &sim->recorded, f, recon, mismatch)) break;
         *recovered = i + 1;
     }
     sim_free(&trial);

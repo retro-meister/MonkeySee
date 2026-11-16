@@ -87,6 +87,7 @@ Quat mtx_to_quat(int game, const Mtx *m);
 void mtx_to_euler_yxz(int game, const Mtx *m, int16_t *rot_y, int16_t *rot_x, int16_t *rot_z);
 
 Quat quat_from_axis_angle(int game, Vec axis, int16_t angle);
+Quat quat_mult(Quat a, Quat b);
 void quat_normalize(int game, Quat *q);
 Quat quat_from_dirs(int game, Vec start, Vec end);
 

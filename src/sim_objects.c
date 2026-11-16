@@ -365,22 +365,29 @@ static void set_groups_state(Sim *sim, int target, int playback)
     }
 }
 
+static void button_spring(float *y, float *vy, float pull, float damping, float top)
+{
+    float v = *vy + pull * 0.1f;
+    v = v * damping;
+    float p = *y + v;
+    if (p < -0.1f) {
+        p = -0.1f;
+        if (v < 0.0f) v = v * -0.8f;
+    } else if (p > top) {
+        p = top;
+        if (v > 0.0f) v = v * -0.8f;
+    }
+    *y = p;
+    *vy = v;
+}
+
 static void button_update(Sim *sim, Stobj *o)
 {
     uint32_t mode = o->button_mode & 0xFF;
     float y = o->local_pos.y, vy = o->local_vel.y;
     if (mode < 2) {
         if (mode == 0) o->button_mode = 1;
-        vy = vy + -y * 0.1f;
-        vy = vy * 0.95f;
-        y = y + vy;
-        if (y < -0.1f) {
-            y = -0.1f;
-            if (vy < 0.0f) vy = vy * -0.8f;
-        } else if (y > 0.1f) {
-            y = 0.1f;
-            if (vy > 0.0f) vy = vy * -0.8f;
-        }
+        button_spring(&y, &vy, -y, 0.95f, 0.1f);
         if (groups_in_state(sim, o->button_target, o->button_playback) || ((o->button_mode & 0x200) && y < -0.025f))
             o->button_mode = (o->button_mode & ~0xFFu) | 2;
     } else if (mode < 4) {
@@ -392,16 +399,7 @@ static void button_update(Sim *sim, Stobj *o)
             }
         }
         if (!groups_in_state(sim, o->button_target, o->button_playback)) o->button_mode &= ~0xFFu;
-        vy = vy + (-0.1f - y) * 0.1f;
-        vy = vy * 0.9f;
-        y = y + vy;
-        if (y < -0.1f) {
-            y = -0.1f;
-            if (vy < 0.0f) vy = vy * -0.8f;
-        } else if (y > 0.0f) {
-            y = 0.0f;
-            if (vy > 0.0f) vy = vy * -0.8f;
-        }
+        button_spring(&y, &vy, -0.1f - y, 0.9f, 0.0f);
     }
     o->local_pos.y = y;
     o->local_vel.y = vy;
@@ -699,19 +697,6 @@ static Vec group_motion(const Sim *sim, int group, Vec point)
     Vec prev = mtx_rigid_inv_tf_point(&g->prev_transform, point);
     Vec now = mtx_rigid_inv_tf_point(&g->transform, point);
     return mtx_tf_vec(&g->transform, (Vec){now.x - prev.x, now.y - prev.y, now.z - prev.z});
-}
-
-static Quat quat_mult(Quat a, Quat b)
-{
-    float x = (float)((double)a.y * b.z - (double)a.z * b.y);
-    float y = (float)((double)a.z * b.x - (double)a.x * b.z);
-    float z = (float)((double)a.x * b.y - (double)a.y * b.x);
-    float w = (float)((double)a.y * b.y + (double)a.z * b.z);
-    x = fmadds(a.x, b.w, x);
-    y = fmadds(a.y, b.w, y);
-    z = fmadds(a.z, b.w, z);
-    w = fmadds(a.x, b.x, w);
-    return (Quat){fmadds(a.w, b.x, x), fmadds(a.w, b.y, y), fmadds(a.w, b.z, z), fmsubs(a.w, b.w, w)};
 }
 
 void wormhole_teleport(Sim *sim)

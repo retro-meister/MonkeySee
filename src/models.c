@@ -61,7 +61,18 @@ static int gma_model(const Gma *gma, int index, ModelBound *bound)
     return 1;
 }
 
-static int gma_find(const Gma *gma, const char *name, int last, ModelBound *bound)
+enum { GMA_FIRST, GMA_LAST, GMA_SUFFIX };
+
+static int gma_name_matches(const uint8_t *d, size_t n, size_t at, const char *name, int match)
+{
+    if (match != GMA_SUFFIX)
+        return at + 4 < n && memchr(d + at + 4, 0, n - at - 4) && strcmp((const char *)d + at + 4, name) == 0;
+    if (at >= n || !memchr(d + at, 0, n - at)) return 0;
+    size_t len = strlen(name), full = strlen((const char *)d + at);
+    return full >= len && strcmp((const char *)d + at + full - len, name) == 0;
+}
+
+static int gma_find(const Gma *gma, const char *name, int match, ModelBound *bound)
 {
     const uint8_t *d = gma->data;
     size_t n = gma->size;
@@ -71,33 +82,12 @@ static int gma_find(const Gma *gma, const char *name, int last, ModelBound *boun
     if (names > n) return 0;
     int found = 0;
     for (uint32_t i = 0; i < count; i++) {
-        size_t at = names + be32(d + 12 + 8 * (size_t)i);
-        if (at + 4 >= n || !memchr(d + at + 4, 0, n - at - 4) || strcmp((const char *)d + at + 4, name) != 0)
-            continue;
+        if (!gma_name_matches(d, n, names + be32(d + 12 + 8 * (size_t)i), name, match)) continue;
         if (!gma_model(gma, (int)i, bound)) continue;
         found = 1;
-        if (!last) break;
+        if (match != GMA_LAST) break;
     }
     return found;
-}
-
-static int gma_find_suffix(const Gma *gma, const char *suffix, ModelBound *bound)
-{
-    const uint8_t *d = gma->data;
-    size_t n = gma->size;
-    if (!d || n < 8) return 0;
-    uint32_t count = be32(d);
-    size_t names = 8 + 8 * (size_t)count, len = strlen(suffix);
-    if (names > n) return 0;
-    for (uint32_t i = 0; i < count; i++) {
-        size_t at = names + be32(d + 12 + 8 * (size_t)i);
-        if (at >= n || !memchr(d + at, 0, n - at)) continue;
-        const char *name = (const char *)d + at;
-        size_t name_len = strlen(name);
-        if (name_len < len || strcmp(name + name_len - len, suffix) != 0) continue;
-        if (gma_model(gma, (int)i, bound)) return 1;
-    }
-    return 0;
 }
 
 static int nl_model(const Gma *nl, int index, ModelBound *bound)
@@ -225,17 +215,17 @@ const char *stage_load_models(Iso *iso, Stage *stage)
     for (int level = 1; level <= 4 && !bumper; level++) {
         char name[16];
         snprintf(name, sizeof name, "BUMPER_L%d", level);
-        for (int g = 0; g < 2 && !bumper; g++) bumper = gma_find(&gmas[g], name, 1, &stage->bumper_model);
+        for (int g = 0; g < 2 && !bumper; g++) bumper = gma_find(&gmas[g], name, GMA_LAST, &stage->bumper_model);
     }
     if (!bumper) bumper = gma_model(&common, smb2 ? SMB2_COMMON_BUMPER : SMB1_COMMON_BUMPER, &stage->bumper_model);
     int jamabar = 0;
-    for (int g = 0; g < 2 && !jamabar; g++) jamabar = gma_find(&gmas[g], "JAMABAR", 0, &stage->jamabar_model);
+    for (int g = 0; g < 2 && !jamabar; g++) jamabar = gma_find(&gmas[g], "JAMABAR", GMA_FIRST, &stage->jamabar_model);
     if (!jamabar) jamabar = gma_model(&common, smb2 ? SMB2_COMMON_JAMABAR : SMB1_COMMON_JAMABAR, &stage->jamabar_model);
     static const char *const button_names[5] = {"BUTTON_P", "BUTTON_S", "BUTTON_R", "BUTTON_FF", "BUTTON_FR"};
     int buttons = 1;
     for (int i = 0; smb2 && i < 5; i++) {
         int found = 0;
-        for (int g = 0; g < 2 && !found; g++) found = gma_find_suffix(&gmas[g], button_names[i], &stage->button_models[i]);
+        for (int g = 0; g < 2 && !found; g++) found = gma_find(&gmas[g], button_names[i], GMA_SUFFIX, &stage->button_models[i]);
         if (!found) found = gma_model(&common, SMB2_COMMON_BUTTON, &stage->button_models[i]);
         if (!found) buttons = 0;
     }

@@ -455,6 +455,19 @@ Quat quat_from_axis_angle(int game, Vec axis, int16_t angle)
     return q;
 }
 
+Quat quat_mult(Quat a, Quat b)
+{
+    float x = (float)((double)a.y * b.z - (double)a.z * b.y);
+    float y = (float)((double)a.z * b.x - (double)a.x * b.z);
+    float z = (float)((double)a.x * b.y - (double)a.y * b.x);
+    float w = (float)((double)a.y * b.y + (double)a.z * b.z);
+    x = fmadds(a.x, b.w, x);
+    y = fmadds(a.y, b.w, y);
+    z = fmadds(a.z, b.w, z);
+    w = fmadds(a.x, b.x, w);
+    return (Quat){fmadds(a.w, b.x, x), fmadds(a.w, b.y, y), fmadds(a.w, b.z, z), fmsubs(a.w, b.w, w)};
+}
+
 void quat_normalize(int game, Quat *q)
 {
     float sq = q->x * q->x + q->y * q->y + q->z * q->z + q->w * q->w;

@@ -92,22 +92,6 @@ void world_step(int game, World *world, int16_t camera_yaw, StickInput stick, in
     else world_set_tilt(world, (Tilt){smooth_tilt(world->tilt.x, 0), smooth_tilt(world->tilt.z, 0)});
 }
 
-static int search_sticks_smb2(int game, const Mtx *rows, Vec up, Tilt recorded, uint16_t tilt_z_mask, int x0, int x1,
-                              int y0, int y1, StickInput *candidates, int capacity, int *on_edge)
-{
-    int count = 0;
-    for (int x = x0; x <= x1; x++)
-        for (int y = y0; y <= y1; y++) {
-            Vec target = smooth_up(up, stick_row_up(rows[y + 60], x));
-            if (mu_atan2(target.z, target.y) != recorded.x) continue;
-            if (((uint16_t)up_tilt_z(game, target) & tilt_z_mask) != ((uint16_t)recorded.z & tilt_z_mask)) continue;
-            if ((x == x0 && x0 > -60) || (x == x1 && x1 < 60) || (y == y0 && y0 > -60) || (y == y1 && y1 < 60)) *on_edge = 1;
-            if (candidates && count < capacity) candidates[count] = (StickInput){(int8_t)x, (int8_t)y};
-            count++;
-        }
-    return count;
-}
-
 static void stick_from_up(int16_t camera_yaw, const double t[3], int *stick_x, int *stick_y)
 {
     double s16_to_rad = 3.14159265358979323846 / 32768.0;
@@ -141,15 +125,31 @@ static int estimate_stick_smb2(int16_t camera_yaw, Vec up, Tilt recorded, int *s
     return 1;
 }
 
-static int search_sticks_smb1(int game, const Mtx *rows, Tilt previous, Tilt recorded, int x0, int x1, int y0, int y1,
-                              StickInput *candidates, int capacity, int *on_edge)
+typedef struct {
+    int game;
+    int16_t camera_yaw;
+    Tilt previous;
+    Vec up;
+    Tilt recorded;
+    uint16_t tilt_z_mask;
+} StickSearch;
+
+static int search_sticks(const StickSearch *q, int x0, int x1, int y0, int y1, StickInput *candidates, int capacity,
+                         int *on_edge)
 {
+    Mtx rows[121];
+    for (int y = y0; y <= y1; y++) rows[y + 60] = stick_row(q->camera_yaw, y);
     int count = 0;
     for (int x = x0; x <= x1; x++)
         for (int y = y0; y <= y1; y++) {
             Vec up = stick_row_up(rows[y + 60], x);
-            if (smooth_tilt(previous.x, mu_atan2(up.z, up.y)) != recorded.x) continue;
-            if (smooth_tilt(previous.z, up_tilt_z(game, up)) != recorded.z) continue;
+            if (q->game == GAME_SMB2) up = smooth_up(q->up, up);
+            int16_t tilt_x = mu_atan2(up.z, up.y);
+            if (q->game == GAME_SMB1) tilt_x = smooth_tilt(q->previous.x, tilt_x);
+            if (tilt_x != q->recorded.x) continue;
+            int16_t tilt_z = up_tilt_z(q->game, up);
+            if (q->game == GAME_SMB1) tilt_z = smooth_tilt(q->previous.z, tilt_z);
+            if (((uint16_t)tilt_z & q->tilt_z_mask) != ((uint16_t)q->recorded.z & q->tilt_z_mask)) continue;
             if ((x == x0 && x0 > -60) || (x == x1 && x1 < 60) || (y == y0 && y0 > -60) || (y == y1 && y1 < 60)) *on_edge = 1;
             if (candidates && count < capacity) candidates[count] = (StickInput){(int8_t)x, (int8_t)y};
             count++;
@@ -157,39 +157,33 @@ static int search_sticks_smb1(int game, const Mtx *rows, Tilt previous, Tilt rec
     return count;
 }
 
+static int search_around(const StickSearch *q, int windowed, int sx, int sy, StickInput *candidates, int capacity)
+{
+    int on_edge = 0;
+    int x0 = sx - 3 < -60 ? -60 : sx - 3, x1 = sx + 3 > 60 ? 60 : sx + 3;
+    int y0 = sy - 3 < -60 ? -60 : sy - 3, y1 = sy + 3 > 60 ? 60 : sy + 3;
+    if (windowed && x0 <= x1 && y0 <= y1) {
+        int count = search_sticks(q, x0, x1, y0, y1, candidates, capacity, &on_edge);
+        if (count && !on_edge) return count;
+    }
+    return search_sticks(q, -60, 60, -60, 60, candidates, capacity, &on_edge);
+}
+
 int recover_sticks(int game, int16_t camera_yaw, Tilt previous, Tilt recorded, StickInput *candidates, int capacity)
 {
-    Mtx rows[121];
-    int on_edge = 0, sx, sy;
+    StickSearch q = {game, camera_yaw, previous, {0.0f, 0.0f, 0.0f}, recorded, 0xFFFF};
+    int sx, sy;
     double d[3];
     tilt_direction(previous.x + 5.0 * wrap_s16(recorded.x - previous.x), previous.z + 5.0 * wrap_s16(recorded.z - previous.z), d);
     stick_from_up(camera_yaw, d, &sx, &sy);
-    int x0 = sx - 3 < -60 ? -60 : sx - 3, x1 = sx + 3 > 60 ? 60 : sx + 3;
-    int y0 = sy - 3 < -60 ? -60 : sy - 3, y1 = sy + 3 > 60 ? 60 : sy + 3;
-    if (x0 <= x1 && y0 <= y1) {
-        for (int y = y0; y <= y1; y++) rows[y + 60] = stick_row(camera_yaw, y);
-        int count = search_sticks_smb1(game, rows, previous, recorded, x0, x1, y0, y1, candidates, capacity, &on_edge);
-        if (count && !on_edge) return count;
-    }
-    for (int y = -60; y <= 60; y++) rows[y + 60] = stick_row(camera_yaw, y);
-    return search_sticks_smb1(game, rows, previous, recorded, -60, 60, -60, 60, candidates, capacity, &on_edge);
+    return search_around(&q, 1, sx, sy, candidates, capacity);
 }
 
 int recover_sticks_smb2(int game, int16_t camera_yaw, Vec up, Tilt recorded, uint16_t tilt_z_mask,
                         StickInput *candidates, int capacity)
 {
-    Mtx rows[121];
-    int sx, sy, on_edge = 0;
-    if (tilt_z_mask == 0xFFFF && estimate_stick_smb2(camera_yaw, up, recorded, &sx, &sy)) {
-        int x0 = sx - 3 < -60 ? -60 : sx - 3, x1 = sx + 3 > 60 ? 60 : sx + 3;
-        int y0 = sy - 3 < -60 ? -60 : sy - 3, y1 = sy + 3 > 60 ? 60 : sy + 3;
-        if (x0 <= x1 && y0 <= y1) {
-            for (int y = y0; y <= y1; y++) rows[y + 60] = stick_row(camera_yaw, y);
-            int count = search_sticks_smb2(game, rows, up, recorded, tilt_z_mask, x0, x1, y0, y1, candidates, capacity,
-                                           &on_edge);
-            if (count && !on_edge) return count;
-        }
-    }
-    for (int y = -60; y <= 60; y++) rows[y + 60] = stick_row(camera_yaw, y);
-    return search_sticks_smb2(game, rows, up, recorded, tilt_z_mask, -60, 60, -60, 60, candidates, capacity, &on_edge);
+    StickSearch q = {game, camera_yaw, {0, 0}, up, recorded, tilt_z_mask};
+    int sx = 0, sy = 0;
+    int windowed = tilt_z_mask == 0xFFFF && estimate_stick_smb2(camera_yaw, up, recorded, &sx, &sy);
+    return search_around(&q, windowed, sx, sy, candidates, capacity);
 }
