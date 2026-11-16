@@ -1,8 +1,10 @@
 #include "input.h"
 
+#define STICK_WINDOW 3
+
 static int clamp_axis(int axis)
 {
-    return axis < -60 ? -60 : axis > 60 ? 60 : axis;
+    return axis < -STICK_MAX ? -STICK_MAX : axis > STICK_MAX ? STICK_MAX : axis;
 }
 
 static int16_t smooth_tilt(int16_t previous, int16_t target)
@@ -13,17 +15,17 @@ static int16_t smooth_tilt(int16_t previous, int16_t target)
 
 static Mtx stick_row(int16_t camera_yaw, int stick_y)
 {
-    float y = (float)((double)-clamp_axis(stick_y) / 60.0);
+    float y = (float)((double)-clamp_axis(stick_y) / STICK_MAX);
     Mtx m = mtx_identity();
     mtx_rotate_y(&m, camera_yaw);
-    mtx_rotate_x(&m, wrap_s16(fctiw(y * 4187.0f, ROUND_TOWARD_ZERO)));
+    mtx_rotate_x(&m, wrap_s16(fctiw(y * STICK_MAX_TILT, ROUND_TOWARD_ZERO)));
     return m;
 }
 
 static Vec stick_row_up(Mtx m, int stick_x)
 {
-    float x = (float)((double)clamp_axis(stick_x) / 60.0);
-    mtx_rotate_z(&m, wrap_s16(fctiw(-x * 4187.0f, ROUND_TOWARD_ZERO)));
+    float x = (float)((double)clamp_axis(stick_x) / STICK_MAX);
+    mtx_rotate_z(&m, wrap_s16(fctiw(-x * STICK_MAX_TILT, ROUND_TOWARD_ZERO)));
     return mtx_tf_vec(&m, (Vec){0.0f, 1.0f, 0.0f});
 }
 
@@ -98,8 +100,8 @@ static void stick_from_up(int16_t camera_yaw, const double t[3], int *stick_x, i
     double yaw = camera_yaw * s16_to_rad;
     double vx = cos(yaw) * t[0] - sin(yaw) * t[2], vz = sin(yaw) * t[0] + cos(yaw) * t[2], vy = t[1];
     double rx = atan2(vz, vy), rz = atan2(-vx, sqrt(vy * vy + vz * vz));
-    *stick_y = (int)lround(-rx / s16_to_rad * 60.0 / 4187.0);
-    *stick_x = (int)lround(-rz / s16_to_rad * 60.0 / 4187.0);
+    *stick_y = (int)lround(-rx / s16_to_rad * STICK_MAX / STICK_MAX_TILT);
+    *stick_x = (int)lround(-rz / s16_to_rad * STICK_MAX / STICK_MAX_TILT);
 }
 
 static void tilt_direction(double tilt_x, double tilt_z, double d[3])
@@ -137,12 +139,12 @@ typedef struct {
 static int search_sticks(const StickSearch *q, int x0, int x1, int y0, int y1, StickInput *candidates, int capacity,
                          int *on_edge)
 {
-    Mtx rows[121];
-    for (int y = y0; y <= y1; y++) rows[y + 60] = stick_row(q->camera_yaw, y);
+    Mtx rows[STICK_STEPS];
+    for (int y = y0; y <= y1; y++) rows[y + STICK_MAX] = stick_row(q->camera_yaw, y);
     int count = 0;
     for (int x = x0; x <= x1; x++)
         for (int y = y0; y <= y1; y++) {
-            Vec up = stick_row_up(rows[y + 60], x);
+            Vec up = stick_row_up(rows[y + STICK_MAX], x);
             if (q->game == GAME_SMB2) up = smooth_up(q->up, up);
             int16_t tilt_x = mu_atan2(up.z, up.y);
             if (q->game == GAME_SMB1) tilt_x = smooth_tilt(q->previous.x, tilt_x);
@@ -150,7 +152,9 @@ static int search_sticks(const StickSearch *q, int x0, int x1, int y0, int y1, S
             int16_t tilt_z = up_tilt_z(q->game, up);
             if (q->game == GAME_SMB1) tilt_z = smooth_tilt(q->previous.z, tilt_z);
             if (((uint16_t)tilt_z & q->tilt_z_mask) != ((uint16_t)q->recorded.z & q->tilt_z_mask)) continue;
-            if ((x == x0 && x0 > -60) || (x == x1 && x1 < 60) || (y == y0 && y0 > -60) || (y == y1 && y1 < 60)) *on_edge = 1;
+            if ((x == x0 && x0 > -STICK_MAX) || (x == x1 && x1 < STICK_MAX) || (y == y0 && y0 > -STICK_MAX) ||
+                (y == y1 && y1 < STICK_MAX))
+                *on_edge = 1;
             if (candidates && count < capacity) candidates[count] = (StickInput){(int8_t)x, (int8_t)y};
             count++;
         }
@@ -160,13 +164,15 @@ static int search_sticks(const StickSearch *q, int x0, int x1, int y0, int y1, S
 static int search_around(const StickSearch *q, int windowed, int sx, int sy, StickInput *candidates, int capacity)
 {
     int on_edge = 0;
-    int x0 = sx - 3 < -60 ? -60 : sx - 3, x1 = sx + 3 > 60 ? 60 : sx + 3;
-    int y0 = sy - 3 < -60 ? -60 : sy - 3, y1 = sy + 3 > 60 ? 60 : sy + 3;
+    int x0 = sx - STICK_WINDOW < -STICK_MAX ? -STICK_MAX : sx - STICK_WINDOW;
+    int x1 = sx + STICK_WINDOW > STICK_MAX ? STICK_MAX : sx + STICK_WINDOW;
+    int y0 = sy - STICK_WINDOW < -STICK_MAX ? -STICK_MAX : sy - STICK_WINDOW;
+    int y1 = sy + STICK_WINDOW > STICK_MAX ? STICK_MAX : sy + STICK_WINDOW;
     if (windowed && x0 <= x1 && y0 <= y1) {
         int count = search_sticks(q, x0, x1, y0, y1, candidates, capacity, &on_edge);
         if (count && !on_edge) return count;
     }
-    return search_sticks(q, -60, 60, -60, 60, candidates, capacity, &on_edge);
+    return search_sticks(q, -STICK_MAX, STICK_MAX, -STICK_MAX, STICK_MAX, candidates, capacity, &on_edge);
 }
 
 int recover_sticks(int game, int16_t camera_yaw, Tilt previous, Tilt recorded, StickInput *candidates, int capacity)

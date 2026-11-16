@@ -11,6 +11,8 @@
 #include "vec.h"
 
 #define SIM_READY_FRAMES 23
+#define SIM_READY_RETRY 120
+#define SIM_READY_FIRST_ENTRY 360
 #define SIM_MAX_STOBJS 144
 #define SMB1_MAX_STOBJS 128
 #define SIM_MAX_GOALS 16

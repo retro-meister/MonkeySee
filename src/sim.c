@@ -3,12 +3,15 @@
 
 #include "sim.h"
 
+#define SMB1_STAGE_BONUS_WAVE 92
+#define READY_STAGE_TIMER 0x77
+
 const char *sim_init(Sim *sim, int game, const Stage *stage, const MotionData *motion)
 {
     memset(sim, 0, sizeof *sim);
     if (game != GAME_SMB1 && game != GAME_SMB2) return "unknown game";
     if (game == GAME_SMB2 && (!motion || !motion->loaded)) return "character motion data is not loaded";
-    if (game == GAME_SMB1 && stage->stage_id == 92) return "Bonus Wave's moving floor can't be simulated yet";
+    if (game == GAME_SMB1 && stage->stage_id == SMB1_STAGE_BONUS_WAVE) return "Bonus Wave's moving floor can't be simulated yet";
     if (stage->has_race_data) return "Monkey Race stage data can't be simulated yet";
     sim->game = game;
     sim->stage = stage;
@@ -72,7 +75,7 @@ const char *sim_ready_duration(Sim *sim, int stage_timer, int ready_frames)
         return "replay header has an invalid stage timer";
     stage_reset(sim);
     objects_reset(sim);
-    sim->stage_timer = 0x77;
+    sim->stage_timer = READY_STAGE_TIMER;
     sim->finished = 0;
     sim->bonus_clear = 0;
     sim->world_down = (Vec){0.0f, -1.0f, 0.0f};

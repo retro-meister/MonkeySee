@@ -3,6 +3,11 @@
 
 #include "mathutil.h"
 
+#define STICK_MAX 60
+#define STICK_STEPS (2 * STICK_MAX + 1)
+#define STICK_PAIRS (STICK_STEPS * STICK_STEPS)
+#define STICK_MAX_TILT 4187
+
 typedef struct {
     int8_t x;
     int8_t y;

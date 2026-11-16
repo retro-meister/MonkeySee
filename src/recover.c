@@ -31,7 +31,7 @@ static const char *recover_smb1(Sim *sim, const Replay *r, RecoveredFrame *frame
             else world_step(sim->game, &world, out->camera_yaw, (StickInput){0, 0}, 0);
             out->tilt = world.tilt;
             if (out->tilt.x != recorded.x || out->tilt.z != recorded.z) { mismatch->kind = MISMATCH_TILT; break; }
-            out->candidates = 121 * 121;
+            out->candidates = STICK_PAIRS;
         }
         sim_step(sim, out->tilt.x, out->tilt.z);
         if (!verify_frame(sim->game, !r->crc_ok, &sim->recorded, f, recon, mismatch)) break;
@@ -106,7 +106,7 @@ static const char *recover_smb2(Sim *sim, const Replay *r, RecoveredFrame *frame
         sim_free(&selected);
         return err;
     }
-    StickInput candidates[121 * 121];
+    StickInput candidates[STICK_PAIRS];
     World world;
     world_reset(&world);
     float recon[3] = {r->start[0], r->start[1], r->start[2]};
@@ -122,11 +122,11 @@ static const char *recover_smb2(Sim *sim, const Replay *r, RecoveredFrame *frame
             if (i == 0) world_reset(&world);
             else world_step(sim->game, &world, sim->camera.yaw, (StickInput){0, 0}, 0);
             out->tilt = world.tilt;
-            out->candidates = 121 * 121;
+            out->candidates = STICK_PAIRS;
             if (!same_tilt(world.tilt, f)) { mismatch->kind = MISMATCH_TILT; break; }
         } else {
             int count = recover_sticks_smb2(sim->game, sim->camera.yaw, world.up, (Tilt){f->tilt_x, f->tilt_z},
-                                            f->tilt_z_mask, candidates, 121 * 121);
+                                            f->tilt_z_mask, candidates, STICK_PAIRS);
             out->candidates = count;
             if (!count) { mismatch->kind = MISMATCH_TILT; break; }
             if (count > 1) {
@@ -152,9 +152,9 @@ const char *recover_replay(Sim *sim, const Replay *r, RecoveredFrame *frames, in
 {
     if (sim->game == GAME_SMB1) return recover_smb1(sim, r, frames, recovered, mismatch);
     int stage_timer = r->stage_timer - r->frame_count;
-    int ready_frames = stage_timer < 120 ? stage_timer : 120;
+    int ready_frames = stage_timer < SIM_READY_RETRY ? stage_timer : SIM_READY_RETRY;
     const char *err = recover_smb2(sim, r, frames, ready_frames, recovered, mismatch);
-    if (err || *recovered == r->frame_count || stage_timer < 360) return err;
+    if (err || *recovered == r->frame_count || stage_timer < SIM_READY_FIRST_ENTRY) return err;
     int best_count = *recovered;
     Mismatch best_mismatch = *mismatch;
     Sim best;
@@ -167,7 +167,7 @@ const char *recover_replay(Sim *sim, const Replay *r, RecoveredFrame *frames, in
         return err;
     }
     if (best_frames) memcpy(best_frames, frames, (size_t)best_count * sizeof *frames);
-    err = recover_smb2(sim, r, frames, 360, recovered, mismatch);
+    err = recover_smb2(sim, r, frames, SIM_READY_FIRST_ENTRY, recovered, mismatch);
     if (err || *recovered <= best_count) {
         sim_copy(sim, &best);
         if (best_frames) memcpy(frames, best_frames, (size_t)best_count * sizeof *frames);
