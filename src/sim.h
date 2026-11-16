@@ -160,6 +160,8 @@ typedef struct {
     int frame;
     int stage_timer;
     int finished;
+    int bonus;
+    int bonus_clear;
     Vec world_down;
     int stobj_count;
     Stobj stobjs[SIM_MAX_STOBJS];
@@ -186,6 +188,7 @@ void objects_reset(Sim *sim);
 void objects_update(Sim *sim);
 void objects_collide(Sim *sim);
 void goal_check(Sim *sim);
+int bananas_left(const Sim *sim);
 
 void physball_to_group(const Sim *sim, PhysBall *b, int group);
 void collide_ball_with_stage(const Sim *sim, PhysBall *b);

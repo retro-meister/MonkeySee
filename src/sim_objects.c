@@ -602,6 +602,7 @@ void goal_check(Sim *sim)
             if (b->flags & BALL_FLAG_FALLOUT) return;
             b->flags |= BALL_FLAG_GOAL;
             b->state = BALL_STATE_GOAL_INIT;
+            if (!sim->finished && sim->bonus) sim->bonus_clear = 2;
             sim->finished = 1;
             PhysBall hit = physball_from_ball(b);
             if (hit.group != i) physball_to_group(sim, &hit, i);
@@ -609,4 +610,11 @@ void goal_check(Sim *sim)
             return;
         }
     }
+}
+
+int bananas_left(const Sim *sim)
+{
+    int left = 0;
+    for (int i = 0; i < sim->banana_count; i++) left += sim->bananas[i].collectable;
+    return left;
 }
