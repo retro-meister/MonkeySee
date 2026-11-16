@@ -67,17 +67,50 @@ void stage_reset(Sim *sim)
         s->transform = mtx_identity();
         s->prev_transform = mtx_identity();
         mtx_translate(&s->prev_transform, (Vec){-g->conveyor.x, -g->conveyor.y, -g->conveyor.z});
+        s->anim_frame = 0;
+        s->playback_state = g->initial_playback_state;
     }
 }
 
-void stage_animate(Sim *sim, int timer)
+static float group_seconds(const StageGroup *g, GroupState *s, int timer, int ready)
+{
+    static const int steps[8] = {1, 0, -1, 2, -2, 0, 0, 0};
+    int state = s->playback_state & 7;
+    if (ready) s->anim_frame = timer * (state == 3 ? 2 : state == 4 ? -2 : 1);
+    else {
+        s->anim_frame += steps[state];
+        if (g->anim_flags & 1) {
+            int start = fctiw(60.0f * g->loop_start_seconds, ROUND_TOWARD_ZERO);
+            int end = fctiw(60.0f * g->loop_end_seconds, ROUND_TOWARD_ZERO);
+            if ((state == 0 || state == 3) && s->anim_frame > end) {
+                s->anim_frame = end;
+                s->playback_state = (s->playback_state & ~7u) | 1;
+            } else if ((state == 2 || state == 4) && s->anim_frame < start) {
+                s->anim_frame = start;
+                s->playback_state = (s->playback_state & ~7u) | 1;
+            }
+        }
+    }
+    float t = (float)((double)(float)s->anim_frame / 60.0);
+    if (ready && state == 2) t = -t;
+    if (!(g->anim_flags & 1)) {
+        float length = g->loop_end_seconds - g->loop_start_seconds;
+        float loops = (float)fctiw(t / length, ROUND_DOWN);
+        t = (t - length * loops) + g->loop_start_seconds;
+    }
+    return t;
+}
+
+static void animate(Sim *sim, int timer, int ready)
 {
     const Stage *stage = sim->stage;
-    float t = loop_seconds(stage, timer);
+    float time = sim->game == GAME_SMB1 ? loop_seconds(stage, timer) : 0.0f;
     for (int i = 0; i < stage->group_count; i++) {
         const StageGroup *g = &stage->groups[i];
         GroupState *s = &sim->groups[i];
         if (!g->has_animation) continue;
+        if (sim->game == GAME_SMB2 && (s->playback_state & 7) == 1) continue;
+        float t = sim->game == GAME_SMB2 ? group_seconds(g, s, timer, ready) : time;
         int16_t *rot[3] = {&s->rot.x, &s->rot.y, &s->rot.z};
         int16_t *prev_rot[3] = {&s->prev_rot.x, &s->prev_rot.y, &s->prev_rot.z};
         float *pos[3] = {&s->pos.x, &s->pos.y, &s->pos.z};
@@ -98,4 +131,14 @@ void stage_animate(Sim *sim, int timer)
         s->transform = group_mtx(g, s->pos, s->rot);
         s->prev_transform = group_mtx(g, s->prev_pos, s->prev_rot);
     }
+}
+
+void stage_animate(Sim *sim, int timer)
+{
+    animate(sim, timer, 0);
+}
+
+void stage_animate_ready(Sim *sim, int timer)
+{
+    animate(sim, timer, 1);
 }

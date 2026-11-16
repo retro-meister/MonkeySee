@@ -38,27 +38,27 @@ const char *sim_ready(Sim *sim, int stage_timer)
     sim->bonus_clear = 0;
     sim->world_down = (Vec){0.0f, -1.0f, 0.0f};
     ape_init(sim, sim->stage->start_rot.y);
-    stage_animate(sim, 0);
+    stage_animate_ready(sim, 0);
     ball_ready(sim);
     objects_update(sim);
     objects_collide(sim);
     ape_step(sim);
     int timer = 1;
     for (; timer < stage_timer - SIM_READY_FRAMES; timer++) {
-        stage_animate(sim, timer);
+        stage_animate_ready(sim, timer);
         ball_wait(sim);
         objects_update(sim);
         objects_collide(sim);
         ape_step(sim);
     }
-    stage_animate(sim, timer);
+    stage_animate_ready(sim, timer);
     ball_drop(sim);
     objects_update(sim);
     objects_collide(sim);
     ape_step(sim);
     int16_t camera_yaw = camera_ready_yaw(sim);
     for (int i = 0; i < SIM_READY_FRAMES; i++) {
-        stage_animate(sim, ++timer);
+        stage_animate_ready(sim, ++timer);
         ball_step(sim, 0, 0, camera_yaw);
         objects_update(sim);
         objects_collide(sim);

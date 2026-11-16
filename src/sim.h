@@ -63,6 +63,8 @@ typedef struct {
     S16Vec prev_rot;
     Mtx transform;
     Mtx prev_transform;
+    int anim_frame;
+    uint32_t playback_state;
 } GroupState;
 
 typedef struct {
@@ -177,6 +179,7 @@ void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z);
 
 void stage_reset(Sim *sim);
 void stage_animate(Sim *sim, int timer);
+void stage_animate_ready(Sim *sim, int timer);
 
 void ball_ready(Sim *sim);
 void ball_wait(Sim *sim);
@@ -192,7 +195,7 @@ int bananas_left(const Sim *sim);
 
 void physball_to_group(const Sim *sim, PhysBall *b, int group);
 void collide_ball_with_stage(const Sim *sim, PhysBall *b);
-void collide_ball_with_plane(PhysBall *b, const ColiPlane *plane);
+void collide_ball_with_plane(int game, PhysBall *b, const ColiPlane *plane);
 void collide_ball_with_jamabar(const Sim *sim, PhysBall *b, Stobj *o);
 int moving_spheres_touch(Vec prev, Vec pos, Vec other_prev, Vec other_pos, float radius, float other_radius);
 int raycast_stage_down(const Sim *sim, Vec pos, Vec *hit, Vec *normal);

@@ -504,7 +504,7 @@ const char *stage_load(Iso *iso, int stage_id, Stage *stage)
         goals += stage->groups[i].goal_count;
     }
     if (!err && game == GAME_SMB1 && objects) err = stage_load_models(iso, stage);
-    if (!err && game == GAME_SMB1 && goals) err = stage_load_goal_models(iso, stage);
+    if (!err && goals) err = stage_load_goal_models(iso, stage);
     if (err) stage_free(stage);
     return err;
 }

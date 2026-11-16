@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "bytes.h"
+#include "game.h"
 #include "stage.h"
 
 #define SMB1_STAGE_BACKGROUNDS 0x801B991C
@@ -13,6 +14,9 @@
 #define SMB1_COMMON_GOAL_BAG 0x20
 #define SMB1_NL_GOAL 4
 #define SMB1_NL_GOAL_TAPE 14
+#define SMB2_COMMON_GOAL 0x29
+#define SMB2_COMMON_GOAL_BAG 0x3E
+#define SMB2_NL_GOAL_TAPE 3
 
 typedef struct {
     uint8_t *data;
@@ -109,6 +113,16 @@ static const char *background_name(Iso *iso, int stage_id, char *name, size_t na
 const char *stage_load_goal_models(Iso *iso, Stage *stage)
 {
     Gma nl, common;
+    if (iso_game(iso) == GAME_SMB2) {
+        gma_load(iso, "/init/common_p.lz", 1, &nl);
+        gma_load(iso, "/init/common.gma", 0, &common);
+        int ok = gma_model(&common, SMB2_COMMON_GOAL, &stage->goal_model) &&
+                 nl_model(&nl, SMB2_NL_GOAL_TAPE, &stage->goal_tape_model) &&
+                 gma_model(&common, SMB2_COMMON_GOAL_BAG, &stage->goal_bag_model);
+        free(nl.data);
+        free(common.data);
+        return ok ? NULL : "goal models not found on disc";
+    }
     gma_load(iso, "/test/init/common_p.lz", 1, &nl);
     gma_load(iso, "/test/init/common.gma.lz", 1, &common);
     int ok = nl_model(&nl, SMB1_NL_GOAL, &stage->goal_model) && nl_model(&nl, SMB1_NL_GOAL_TAPE, &stage->goal_tape_model) &&

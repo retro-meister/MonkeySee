@@ -114,10 +114,16 @@ static void linear_kinematics(Sim *sim, PhysBall *pb, int16_t tilt_x, int16_t ti
             }
         }
     }
-    Mtx m = mtx_identity();
-    mtx_rotate_x(&m, tilt_x);
-    mtx_rotate_z(&m, tilt_z);
-    accel = mtx_rigid_inv_tf_vec(&m, accel);
+    if (game == GAME_SMB2) {
+        Quat q = quat_from_dirs(game, (Vec){0.0f, -1.0f, 0.0f}, sim->world_down);
+        Mtx m = mtx_from_quat(q);
+        accel = mtx_tf_vec(&m, accel);
+    } else {
+        Mtx m = mtx_identity();
+        mtx_rotate_x(&m, tilt_x);
+        mtx_rotate_z(&m, tilt_z);
+        accel = mtx_rigid_inv_tf_vec(&m, accel);
+    }
     b->vel.x += accel.x;
     b->vel.y += accel.y;
     b->vel.z += accel.z;
@@ -184,7 +190,8 @@ static void rotational_kinematics(Sim *sim, const PhysBall *pb, int goal)
 {
     int game = sim->game;
     Ball *b = &sim->ball;
-    int contact = goal ? (double)pb->hardest_speed < 0.0 : (pb->flags & BALL_FLAG_COLLIDED) != 0;
+    int contact = goal || game == GAME_SMB2 ? (double)pb->hardest_speed < 0.0 :
+                                            (pb->flags & BALL_FLAG_COLLIDED) != 0;
     if (!contact) {
         if (b->flags & BALL_FLAG_GOAL_SLOWDOWN) {
             b->vel.x = (float)((double)b->vel.x * 0.95);
@@ -202,7 +209,7 @@ static void rotational_kinematics(Sim *sim, const PhysBall *pb, int goal)
         return;
     }
     Vec d = {b->pos.x - b->prev_pos.x, b->pos.y - b->prev_pos.y, b->pos.z - b->prev_pos.z};
-    if (!goal && pb->hardest_group > 0) d = remove_platform_motion(sim, pb, d);
+    if ((!goal || game == GAME_SMB2) && pb->hardest_group > 0) d = remove_platform_motion(sim, pb, d);
     Vec n = mtx_tf_vec(&sim->groups[pb->hardest_group].transform, pb->hardest_plane.normal);
     Vec c = {-n.x * b->radius, -n.y * b->radius, -n.z * b->radius};
     Mtx m = mtx_from_rotate_y(b->rot_y);
@@ -229,13 +236,21 @@ static void ape_transform(Sim *sim, const PhysBall *pb)
     int game = sim->game;
     Ball *b = &sim->ball;
     Mtx m = mtx_from_quat(b->spin);
-    mtx_normalize_basis(game, &m);
-    m = mtx_mult(&b->transform, &m);
+    if (game == GAME_SMB2) {
+        m = mtx_mult(&b->transform, &m);
+        mtx_to_euler_yxz(game, &m, &b->rot_y, &b->rot_x, &b->rot_z);
+        m = mtx_from_rotate_y(b->rot_y);
+        mtx_rotate_x(&m, b->rot_x);
+        mtx_rotate_z(&m, b->rot_z);
+    } else {
+        mtx_normalize_basis(game, &m);
+        m = mtx_mult(&b->transform, &m);
+    }
     m.m[0][3] = b->pos.x;
     m.m[1][3] = b->pos.y;
     m.m[2][3] = b->pos.z;
     b->transform = m;
-    mtx_to_euler_yxz(game, &m, &b->rot_y, &b->rot_x, &b->rot_z);
+    if (game == GAME_SMB1) mtx_to_euler_yxz(game, &m, &b->rot_y, &b->rot_x, &b->rot_z);
     b->hardest_speed = pb->hardest_speed;
     if ((b->flags & BALL_FLAG_COLLIDED) && pb->hardest_speed < -0.11f) b->flags |= BALL_FLAG_HARD_HIT;
     if (pb->hardest_speed < -0.15f) b->flags |= BALL_FLAG_5;
