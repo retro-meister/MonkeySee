@@ -9,6 +9,7 @@ add_executable(monkeysee
     src/main.c
     src/card.c
     src/replay.c
+    src/iso.c
 )
 
 if(MSVC)
