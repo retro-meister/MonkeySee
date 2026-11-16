@@ -23,7 +23,7 @@ static void usage(FILE *out)
             "  dump <card>    print every decoded field of every replay (for debugging)\n"
             "  stage <iso> <stage-id>    summarise a stage's data\n"
             "  verify <iso> <card> <replay>    re-simulate a replay and check it frame by frame\n"
-            "  recover <iso> <card> <replay>   write verified SMB1 inputs as CSV to stdout\n"
+            "  recover <iso> <card> <replay>   write verified inputs as CSV to stdout\n"
             "                                  (replay = index from list, or a unique label)\n"
             "\n"
             "Recovered axes are effective values from -60 to 60.\n"
@@ -231,6 +231,15 @@ static int select_replay(const Replay *replays, int count, const char *selector)
 
 static void print_mismatch(FILE *out, const Replay *r, const Mismatch *m)
 {
+    if (m->kind == MISMATCH_TILT) {
+        fprintf(out, "frame %d: recorded tilt has no compatible input update\n", m->frame);
+        return;
+    }
+    if (m->kind == MISMATCH_AMBIGUOUS) {
+        fprintf(out, "frame %d: %d inputs still match tilt and physics; recovery is unresolved\n",
+                m->frame, m->candidates);
+        return;
+    }
     const ReplayFrame *f = &r->frames[m->frame];
     fprintf(out, "frame %d differs:\n", m->frame);
     fprintf(out, "  position delta  sim %d %d %d  replay %d %d %d\n", m->sim_delta[0], m->sim_delta[1],
@@ -273,11 +282,14 @@ static int run_replay(const char *iso_path, const Replay *r, int recover)
         fprintf(stderr, "monkeysee: %s: %s\n", iso_path, err);
         return EXIT_ERROR;
     }
-    Stage stage;
+    Stage stage = {0};
+    MotionData motion = {0};
     err = iso_game(&iso) != r->game ? "the ISO is not the replay's game" : NULL;
     if (!err) err = stage_load(&iso, r->stage_id, &stage);
+    if (!err && r->game == GAME_SMB2) err = motion_load(&iso, r->character, &motion);
     iso_close(&iso);
     if (err) {
+        stage_free(&stage);
         fprintf(stderr, "monkeysee: %s: %s\n", iso_path, err);
         return EXIT_ERROR;
     }
@@ -288,6 +300,7 @@ static int run_replay(const char *iso_path, const Replay *r, int recover)
     int verified = 0;
     RecoveredFrame *inputs = NULL;
     err = sim_init(&sim, r->game, &stage);
+    if (!err && r->game == GAME_SMB2) sim.motion = motion;
     if (!err && recover) {
         inputs = calloc(r->frame_count ? (size_t)r->frame_count : 1, sizeof *inputs);
         if (!inputs) err = "out of memory";
@@ -304,10 +317,7 @@ static int run_replay(const char *iso_path, const Replay *r, int recover)
                 recover ? "recovered and verified" : "verified");
         code = EXIT_OK;
         if (verified < r->frame_count) {
-            if (recover && !inputs[verified].candidates)
-                fprintf(out, "frame %d: recorded tilt does not match %s\n", verified,
-                        inputs[verified].input_applied ? "any stick input" : "the ignored-input update");
-            else print_mismatch(out, r, &m);
+            print_mismatch(out, r, &m);
             code = EXIT_DESYNC;
         }
         if (recover && !write_inputs(inputs, verified)) {

@@ -4,8 +4,12 @@
 #include "replay.h"
 #include "sim.h"
 
+enum { MISMATCH_PHYSICS, MISMATCH_TILT, MISMATCH_AMBIGUOUS };
+
 typedef struct {
     int frame;
+    int kind;
+    int candidates;
     int16_t sim_delta[3];
     int16_t sim_rot[3];
     int8_t sim_contact_normal[3];
@@ -13,7 +17,7 @@ typedef struct {
     uint32_t sim_flags;
 } Mismatch;
 
-int verify_frame(const Ball *ball, const ReplayFrame *frame, float recon[3], Mismatch *mismatch);
+int verify_frame(int game, const Ball *ball, const ReplayFrame *frame, float recon[3], Mismatch *mismatch);
 const char *verify_replay(Sim *sim, const Replay *replay, int *verified, Mismatch *mismatch);
 
 #endif

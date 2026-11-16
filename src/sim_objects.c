@@ -54,10 +54,11 @@ static void tape_reset(Sim *sim, Stobj *o, GoalTape *t)
     t->broken = 0;
     Mtx m = goal_mtx(o->pos, o->rot);
     Vec hit;
-    if (raycast_stage_down(sim, mtx_tf_point(&m, o->origin), &hit, 0))
-        t->floor_y = (float)(0.002 + (double)mtx_rigid_inv_tf_point(&m, hit).y);
-    else
-        t->floor_y = 0.002f;
+    t->floor_y = 0.002f;
+    if (raycast_stage_down(sim, mtx_tf_point(&m, o->origin), &hit, 0)) {
+        float y = mtx_rigid_inv_tf_point(&m, hit).y;
+        if (sim->game == GAME_SMB1 || y < o->origin.y) t->floor_y = (float)(0.002 + (double)y);
+    }
     for (int i = 8, k = 0; i > 0; i--, k++) {
         TapeNode *n = &t->nodes[k];
         float f = (float)(i - 1) / 7.0f;
@@ -563,7 +564,7 @@ static void break_tape(Sim *sim, int goal, const PhysBall *pb)
     t->broken = 1;
 }
 
-static int line_crosses_goal(Vec start, Vec end, Vec center, S16Vec rot)
+static int line_crosses_goal(Vec start, Vec end, Vec center, S16Vec rot, float half)
 {
     Mtx m = mtx_translation(center);
     mtx_rotate_z(&m, rot.z);
@@ -578,9 +579,8 @@ static int line_crosses_goal(Vec start, Vec end, Vec center, S16Vec rot)
         x = end.x - d.x * (end.z / d.z);
         y = end.y - d.y * (end.z / d.z);
     }
-    float half_width = 1.0f, half_height = 1.0f;
-    if (x < -half_width || x > half_width) return 0;
-    if (y < -half_height || y > half_height) return 0;
+    if (x < -half || x > half) return 0;
+    if (y < -half || y > half) return 0;
     return 1;
 }
 
@@ -597,8 +597,9 @@ void goal_check(Sim *sim)
         for (int j = 0; j < g->goal_count; j++, goal++) {
             const StageGoal *sg = &g->goals[j];
             Mtx m = goal_mtx(sg->pos, sg->rot);
-            Vec center = mtx_tf_point(&m, (Vec){0.0f, 1.0f, 0.0f});
-            if (!line_crosses_goal(pb.pos, pb.prev_pos, center, sg->rot)) continue;
+            float half = sim->game == GAME_SMB2 ? 1.5f : 1.0f;
+            Vec center = mtx_tf_point(&m, (Vec){0.0f, half, 0.0f});
+            if (!line_crosses_goal(pb.pos, pb.prev_pos, center, sg->rot, half)) continue;
             if (b->flags & BALL_FLAG_FALLOUT) return;
             b->flags |= BALL_FLAG_GOAL;
             b->state = BALL_STATE_GOAL_INIT;

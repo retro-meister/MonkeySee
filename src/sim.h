@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "game.h"
+#include "input.h"
 #include "mathutil.h"
 #include "motion.h"
 #include "stage.h"
@@ -188,7 +189,9 @@ typedef struct {
 const char *sim_init(Sim *sim, int game, const Stage *stage);
 void sim_free(Sim *sim);
 const char *sim_ready(Sim *sim, int stage_timer);
+const char *sim_ready_duration(Sim *sim, int stage_timer, int ready_frames);
 void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z);
+void sim_step_world(Sim *sim, const World *world);
 
 void stage_reset(Sim *sim);
 void stage_animate(Sim *sim, int timer);

@@ -6,14 +6,23 @@
 const char *sim_init(Sim *sim, int game, const Stage *stage)
 {
     memset(sim, 0, sizeof *sim);
-    if (game != GAME_SMB1) return "only SMB1 can be simulated so far";
-    if (stage->stage_id == 92) return "Bonus Wave's moving floor can't be simulated yet";
+    if (game != GAME_SMB1 && game != GAME_SMB2) return "unknown game";
+    if (game == GAME_SMB1 && stage->stage_id == 92) return "Bonus Wave's moving floor can't be simulated yet";
     if (stage->has_race_data) return "Monkey Race stage data can't be simulated yet";
     sim->game = game;
     sim->stage = stage;
     static const int bonus_stages[] = {91, 92, 93, 94, 95, 134};
     for (size_t i = 0; i < sizeof bonus_stages / sizeof bonus_stages[0]; i++)
-        if (stage->stage_id == bonus_stages[i]) sim->bonus = 1;
+        if (game == GAME_SMB1 && stage->stage_id == bonus_stages[i]) sim->bonus = 1;
+    if (game == GAME_SMB2) {
+        for (int i = 0; i < stage->group_count; i++) {
+            const StageGroup *g = &stage->groups[i];
+            if (g->anim_flags & 2) return "seesaw stages can't be simulated yet";
+            if (g->button_count) return "stage buttons can't be simulated yet";
+            if (g->wormhole_count) return "wormholes can't be simulated yet";
+            if (g->bumper_count || g->jamabar_count) return "SMB2 bumpers and jamabars can't be simulated yet";
+        }
+    }
     for (int i = 0; i < stage->group_count; i++)
         for (int j = 0; j < stage->groups[i].banana_count; j++)
             if (stage->groups[i].bananas[j].type > 3) return "stage has an unknown banana type";
@@ -30,7 +39,13 @@ void sim_free(Sim *sim)
 
 const char *sim_ready(Sim *sim, int stage_timer)
 {
-    if (stage_timer < SIM_READY_FRAMES) return "replay header has an invalid stage timer";
+    return sim_ready_duration(sim, stage_timer, stage_timer);
+}
+
+const char *sim_ready_duration(Sim *sim, int stage_timer, int ready_frames)
+{
+    if (ready_frames < SIM_READY_FRAMES || stage_timer < ready_frames)
+        return "replay header has an invalid stage timer";
     if (sim->game == GAME_SMB2 && !sim->motion.loaded) return "character motion data is not loaded";
     stage_reset(sim);
     objects_reset(sim);
@@ -39,12 +54,13 @@ const char *sim_ready(Sim *sim, int stage_timer)
     sim->bonus_clear = 0;
     sim->world_down = (Vec){0.0f, -1.0f, 0.0f};
     ape_init(sim, sim->stage->start_rot.y);
-    stage_animate_ready(sim, 0);
+    int timer = stage_timer - ready_frames;
+    stage_animate_ready(sim, timer);
     ball_ready(sim);
     objects_update(sim);
     objects_collide(sim);
     if (sim->game == GAME_SMB1) ape_step(sim);
-    int timer = 1;
+    timer++;
     for (; timer < stage_timer - SIM_READY_FRAMES; timer++) {
         stage_animate_ready(sim, timer);
         ball_wait(sim);
@@ -72,22 +88,32 @@ const char *sim_ready(Sim *sim, int stage_timer)
     sim->frame = 0;
     sim->stage_timer = stage_timer;
     sim->camera.yaw = camera_yaw;
+    if (sim->game == GAME_SMB2) camera_init(sim, sim->stage->start_rot.y);
     return NULL;
 }
 
 void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z)
+{
+    World world;
+    world_reset(&world);
+    world.tilt = (Tilt){tilt_x, tilt_z};
+    Mtx tilt = mtx_identity();
+    mtx_rotate_x(&tilt, tilt_x);
+    mtx_rotate_z(&tilt, tilt_z);
+    world.down = mtx_rigid_inv_tf_vec(&tilt, (Vec){0.0f, -1.0f, 0.0f});
+    sim_step_world(sim, &world);
+}
+
+void sim_step_world(Sim *sim, const World *world)
 {
     Ball *b = &sim->ball;
     if (sim->bonus_clear > 0 && --sim->bonus_clear == 0) {
         b->state = BALL_STATE_GOAL_INIT;
         b->flags |= BALL_FLAG_NO_GRAVITY | BALL_FLAG_GOAL_SLOWDOWN;
     }
-    Mtx tilt = mtx_identity();
-    mtx_rotate_x(&tilt, tilt_x);
-    mtx_rotate_z(&tilt, tilt_z);
-    sim->world_down = mtx_rigid_inv_tf_vec(&tilt, (Vec){0.0f, -1.0f, 0.0f});
-    stage_animate(sim, sim->stage_timer);
-    ball_step(sim, tilt_x, tilt_z, sim->camera.yaw);
+    sim->world_down = world->down;
+    stage_animate(sim, sim->stage_timer + (sim->game == GAME_SMB2));
+    ball_step(sim, world->tilt.x, world->tilt.z, sim->camera.yaw);
     ball_update_facing(sim);
     if (sim->game == GAME_SMB2) ape_step(sim);
     objects_update(sim);
