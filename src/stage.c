@@ -405,6 +405,7 @@ static int read_group(Reader *r, int game, const Stage *stage, uint32_t base, St
     uint32_t layout = base + (smb2 ? SMB2_GROUP_GRID_LAYOUT : SMB1_GROUP_GRID_LAYOUT);
     int max_triangle;
     if (!read_grid(r, layout, cells, &g->grid, &max_triangle)) return 0;
+    if (max_triangle >= 0 && !triangles) return 0;
     if (triangles && !read_triangles(r, triangles, max_triangle + 1, g)) return 0;
 
     if (!read_goals(r, base + (smb2 ? SMB2_GROUP_GOALS : SMB1_GROUP_GOALS), g)) return 0;

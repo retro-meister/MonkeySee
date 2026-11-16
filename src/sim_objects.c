@@ -32,11 +32,7 @@ static Vec stobj_position(const Stobj *o)
         mtx_rotate_y(&m, o->rot.y);
         mtx_rotate_x(&m, o->rot.x);
         mtx_rotate_z(&m, o->rot.z);
-    } else {
-        mtx_rotate_z(&m, o->rot.z);
-        mtx_rotate_y(&m, o->rot.y);
-        mtx_rotate_x(&m, o->rot.x);
-    }
+    } else m = object_mtx(o->pos, o->rot);
     return mtx_tf_point(&m, o->origin);
 }
 
@@ -167,10 +163,7 @@ void objects_reset(Sim *sim)
 
 static void jamabar_update(Sim *sim, Stobj *o)
 {
-    Mtx m = mtx_translation(o->spawn_pos);
-    mtx_rotate_z(&m, o->rot.z);
-    mtx_rotate_y(&m, o->rot.y);
-    mtx_rotate_x(&m, o->rot.x);
+    Mtx m = object_mtx(o->spawn_pos, o->rot);
     Mtx world = mtx_mult(&sim->groups[o->group].transform, &m);
     Vec down = mtx_rigid_inv_tf_vec(&world, sim->world_down);
     down.z = (float)((double)down.z * 0.016);
@@ -704,22 +697,28 @@ static Mtx wormhole_view(const Sim *sim, int group, const StageWormhole *w, int 
     return look_at(eye, up, target);
 }
 
+static int line_crosses_rect(Vec start, Vec end, Vec center, S16Vec rot, float half)
+{
+    Mtx m = object_mtx(center, rot);
+    start = mtx_rigid_inv_tf_point(&m, start);
+    end = mtx_rigid_inv_tf_point(&m, end);
+    if ((end.z < 0.0f && start.z < 0.0f) || (end.z > 0.0f && start.z > 0.0f)) return 0;
+    Vec d = {start.x - end.x, start.y - end.y, start.z - end.z};
+    float x = end.x, y = end.y;
+    if (d.z > FLT_EPSILON) {
+        x = end.x - d.x * (end.z / d.z);
+        y = end.y - d.y * (end.z / d.z);
+    }
+    if (x < -half || x > half) return 0;
+    if (y < -half || y > half) return 0;
+    return 1;
+}
+
 static int crosses_wormhole(Vec pos, Vec prev, const StageWormhole *w)
 {
     Mtx m = object_mtx(w->pos, w->rot);
     Vec center = mtx_tf_point(&m, (Vec){0.0f, 2.0f, 0.0f});
-    m = object_mtx(center, w->rot);
-    pos = mtx_rigid_inv_tf_point(&m, pos);
-    prev = mtx_rigid_inv_tf_point(&m, prev);
-    if ((pos.z < 0.0f && prev.z < 0.0f) || (pos.z > 0.0f && prev.z > 0.0f)) return 0;
-    Vec d = {pos.x - prev.x, pos.y - prev.y, pos.z - prev.z};
-    float x = prev.x, y = prev.y;
-    if (d.z > FLT_EPSILON) {
-        float t = prev.z / d.z;
-        x -= d.x * t;
-        y -= d.y * t;
-    }
-    return x >= -2.0f && x <= 2.0f && y >= -2.0f && y <= 2.0f;
+    return line_crosses_rect(pos, prev, center, w->rot, 2.0f);
 }
 
 static Vec group_motion(const Sim *sim, int group, Vec point)
@@ -832,25 +831,6 @@ static void break_tape(Sim *sim, int goal, const PhysBall *pb)
     t->broken = 1;
 }
 
-static int line_crosses_goal(Vec start, Vec end, Vec center, S16Vec rot, float half)
-{
-    Mtx m = mtx_translation(center);
-    mtx_rotate_z(&m, rot.z);
-    mtx_rotate_y(&m, rot.y);
-    mtx_rotate_x(&m, rot.x);
-    start = mtx_rigid_inv_tf_point(&m, start);
-    end = mtx_rigid_inv_tf_point(&m, end);
-    if ((end.z < 0.0f && start.z < 0.0f) || (end.z > 0.0f && start.z > 0.0f)) return 0;
-    Vec d = {start.x - end.x, start.y - end.y, start.z - end.z};
-    float x = end.x, y = end.y;
-    if (d.z > FLT_EPSILON) {
-        x = end.x - d.x * (end.z / d.z);
-        y = end.y - d.y * (end.z / d.z);
-    }
-    if (x < -half || x > half) return 0;
-    if (y < -half || y > half) return 0;
-    return 1;
-}
 
 void goal_check(Sim *sim)
 {
@@ -867,7 +847,7 @@ void goal_check(Sim *sim)
             Mtx m = object_mtx(sg->pos, sg->rot);
             float half = sim->game == GAME_SMB2 ? 1.5f : 1.0f;
             Vec center = mtx_tf_point(&m, (Vec){0.0f, half, 0.0f});
-            if (!line_crosses_goal(pb.pos, pb.prev_pos, center, sg->rot, half)) continue;
+            if (!line_crosses_rect(pb.pos, pb.prev_pos, center, sg->rot, half)) continue;
             if (b->flags & BALL_FLAG_FALLOUT) return;
             b->flags |= BALL_FLAG_GOAL;
             b->state = BALL_STATE_GOAL_INIT;

@@ -258,7 +258,6 @@ const char *recover_replay(Sim *sim, const Replay *r, RecoveredFrame *frames, in
         if (best_frames) memcpy(frames, best_frames, (size_t)best_count * sizeof *frames);
         *recovered = best_count;
         *mismatch = best_mismatch;
-        err = NULL;
     }
     sim_free(&best);
     free(best_frames);

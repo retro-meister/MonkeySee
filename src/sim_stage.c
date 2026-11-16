@@ -73,10 +73,7 @@ void stage_reset(Sim *sim)
         s->seesaw_prev_angle = 0.0f;
         s->seesaw_velocity = 0.0f;
         if (sim->game != GAME_SMB2 || !(g->anim_flags & 2)) continue;
-        s->seesaw_transform = mtx_translation(g->origin);
-        mtx_rotate_z(&s->seesaw_transform, g->rot.z);
-        mtx_rotate_y(&s->seesaw_transform, g->rot.y);
-        mtx_rotate_x(&s->seesaw_transform, g->rot.x);
+        s->seesaw_transform = object_mtx(g->origin, g->rot);
         s->seesaw_inverse = mtx_identity();
         mtx_rotate_x(&s->seesaw_inverse, wrap_s16(-g->rot.x));
         mtx_rotate_y(&s->seesaw_inverse, wrap_s16(-g->rot.y));
