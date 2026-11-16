@@ -212,7 +212,11 @@ static int read_group(Reader *r, const Stage *stage, uint32_t base, StageGroup *
     if (!read_grid(r, layout, cells, &g->grid, &max_triangle)) return 0;
     if (triangles && !read_triangles(r, triangles, max_triangle + 1, g)) return 0;
 
-    if (!smb2) return !r->bad;
+    if (!smb2) {
+        g->loop_start_seconds = stage->loop_start_seconds;
+        g->loop_end_seconds = stage->loop_end_seconds;
+        return !r->bad;
+    }
     g->anim_group_id = read_u16(r, base + SMB2_GROUP_ANIM_GROUP_ID);
     g->seesaw_sensitivity = read_f32(r, base + SMB2_GROUP_SEESAW_SENSITIVITY);
     g->seesaw_friction = read_f32(r, base + SMB2_GROUP_SEESAW_FRICTION);
@@ -247,6 +251,7 @@ static const char *parse_stage(Reader *r, Stage *stage)
     uint32_t start = read_u32(r, FILE_START);
     uint32_t fallout = read_u32(r, FILE_FALLOUT);
     if (r->bad) return "stage file is too small";
+    if (!start) return "stage file is corrupt";
 
     stage->start_pos = read_vec(r, start + START_POS);
     stage->start_rot = read_s16vec(r, start + START_ROT);
@@ -284,7 +289,7 @@ const char *stage_load(Iso *iso, int stage_id, Stage *stage)
     uint8_t *compressed, *data;
     size_t compressed_size, size;
     const char *err = iso_read_file(iso, path, &compressed, &compressed_size);
-    if (err) return "stage not found on disc";
+    if (err) return err;
     err = lz_decompress(compressed, compressed_size, &data, &size);
     free(compressed);
     if (err) return err;
