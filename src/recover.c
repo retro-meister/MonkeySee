@@ -3,38 +3,6 @@
 
 #include "recover.h"
 
-int recover_sticks(int game, int16_t camera_yaw, Tilt previous, Tilt recorded,
-                   StickInput *candidates, int capacity)
-{
-    int count = 0;
-    for (int x = -60; x <= 60; x++)
-        for (int y = -60; y <= 60; y++) {
-            StickInput stick = {(int8_t)x, (int8_t)y};
-            Tilt tilt = stick_tilt(game, camera_yaw, previous, stick);
-            if (tilt.x != recorded.x || tilt.z != recorded.z) continue;
-            if (candidates && count < capacity) candidates[count] = stick;
-            count++;
-        }
-    return count;
-}
-
-int recover_sticks_smb2(int game, int16_t camera_yaw, Vec up, Tilt recorded, uint16_t tilt_z_mask,
-                        StickInput *candidates, int capacity)
-{
-    int count = 0;
-    for (int x = -60; x <= 60; x++)
-        for (int y = -60; y <= 60; y++) {
-            StickInput stick = {(int8_t)x, (int8_t)y};
-            Vec next_up = up;
-            Tilt tilt = stick_tilt_smb2(game, camera_yaw, &next_up, stick);
-            if (tilt.x != recorded.x || ((uint16_t)tilt.z & tilt_z_mask) != ((uint16_t)recorded.z & tilt_z_mask))
-                continue;
-            if (candidates && count < capacity) candidates[count] = stick;
-            count++;
-        }
-    return count;
-}
-
 static const char *recover_smb1(Sim *sim, const Replay *r, RecoveredFrame *frames, int *recovered, Mismatch *mismatch)
 {
     *mismatch = (Mismatch){0};

@@ -20,8 +20,12 @@ typedef struct {
 } World;
 
 void world_reset(World *world);
+void world_set_tilt(World *world, Tilt tilt);
 void world_step(int game, World *world, int16_t camera_yaw, StickInput stick, int input_applied);
 Tilt stick_tilt(int game, int16_t camera_yaw, Tilt previous, StickInput stick);
 Tilt stick_tilt_smb2(int game, int16_t camera_yaw, Vec *up, StickInput stick);
+int recover_sticks(int game, int16_t camera_yaw, Tilt previous, Tilt recorded, StickInput *candidates, int capacity);
+int recover_sticks_smb2(int game, int16_t camera_yaw, Vec up, Tilt recorded, uint16_t tilt_z_mask,
+                        StickInput *candidates, int capacity);
 
 #endif

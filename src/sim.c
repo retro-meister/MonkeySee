@@ -95,11 +95,7 @@ void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z)
 {
     World world;
     world_reset(&world);
-    world.tilt = (Tilt){tilt_x, tilt_z};
-    Mtx tilt = mtx_identity();
-    mtx_rotate_x(&tilt, tilt_x);
-    mtx_rotate_z(&tilt, tilt_z);
-    world.down = mtx_rigid_inv_tf_vec(&tilt, (Vec){0.0f, -1.0f, 0.0f});
+    world_set_tilt(&world, (Tilt){tilt_x, tilt_z});
     sim_step_world(sim, &world);
 }
 
