@@ -31,7 +31,7 @@ static int8_t encode_hardest_speed(float speed)
     return (int8_t)v;
 }
 
-int verify_frame(int game, const Ball *b, const ReplayFrame *f, float recon[3], Mismatch *mismatch)
+int verify_frame(int game, int damaged_save, const Ball *b, const ReplayFrame *f, float recon[3], Mismatch *mismatch)
 {
     float scale = POSITION_SCALE, step = POSITION_STEP;
     if (game == GAME_SMB2) {
@@ -43,11 +43,16 @@ int verify_frame(int game, const Ball *b, const ReplayFrame *f, float recon[3], 
     int16_t delta[3], rot[3] = {b->rot_x, b->rot_y, b->rot_z};
     int8_t contact[3], hardest = encode_hardest_speed(b->hardest_speed);
     int same = (b->flags & VERIFY_FLAGS) == (f->ball_flags & VERIFY_FLAGS) && hardest == f->hardest_speed;
+    int same_rot = 1, cleared_rot = 1;
     for (int k = 0; k < 3; k++) {
         delta[k] = encode_delta(pos[k], recon[k], scale);
         contact[k] = encode_normal(normal[k]);
-        same &= delta[k] == f->dpos[k] && rot[k] == f->rot[k] && contact[k] == f->contact_normal[k];
+        same &= delta[k] == f->dpos[k] && contact[k] == f->contact_normal[k];
+        same_rot &= rot[k] == f->rot[k];
+        cleared_rot &= ((uint16_t)rot[k] & (uint16_t)f->rot[k]) == (uint16_t)f->rot[k];
     }
+    if (same && !same_rot && damaged_save && cleared_rot) mismatch->damaged_rotations++;
+    else same &= same_rot;
     if (!same) {
         mismatch->kind = MISMATCH_PHYSICS;
         for (int k = 0; k < 3; k++) {
@@ -75,7 +80,7 @@ const char *verify_replay(Sim *sim, const Replay *r, int *verified, Mismatch *mi
         const ReplayFrame *f = &r->frames[i];
         sim_step(sim, f->tilt_x, f->tilt_z);
         mismatch->frame = i;
-        if (!verify_frame(sim->game, &sim->recorded, f, recon, mismatch)) break;
+        if (!verify_frame(sim->game, !r->crc_ok, &sim->recorded, f, recon, mismatch)) break;
         *verified = i + 1;
     }
     return NULL;

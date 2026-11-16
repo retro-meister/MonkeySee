@@ -314,6 +314,9 @@ static int run_replay(const char *iso_path, const Replay *r, int recover)
         FILE *out = recover ? stderr : stdout;
         fprintf(out, "%s: %d/%d frames %s\n", r->label, verified, r->frame_count,
                 recover ? "recovered and verified" : "verified");
+        if (m.damaged_rotations)
+            fprintf(out, "save fails its checksum: %d frames accepted a saved rotation with cleared bits\n",
+                    m.damaged_rotations);
         code = EXIT_OK;
         if (verified < r->frame_count) {
             print_mismatch(out, r, &m);
