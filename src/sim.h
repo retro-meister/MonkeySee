@@ -106,6 +106,23 @@ typedef struct {
     int collectable;
 } Banana;
 
+enum { STOBJ_BUMPER, STOBJ_JAMABAR, STOBJ_GOAL };
+
+typedef struct {
+    int type;
+    int group;
+    Vec spawn_pos;
+    Vec pos;
+    S16Vec rot;
+    Vec origin;
+    float radius;
+    float model_radius;
+    Vec position;
+    Vec prev_position;
+    Vec local_pos;
+    Vec local_vel;
+} Stobj;
+
 typedef struct {
     const MathUtil *mu;
     const Stage *stage;
@@ -116,8 +133,9 @@ typedef struct {
     Ape ape;
     int frame;
     int stage_timer;
+    Vec world_down;
     int stobj_count;
-    int stobj_groups[SIM_MAX_STOBJS];
+    Stobj stobjs[SIM_MAX_STOBJS];
     int banana_count;
     Banana bananas[SIM_MAX_BANANAS];
 } Sim;
@@ -137,11 +155,13 @@ void ball_step(Sim *sim, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw);
 PhysBall physball_from_ball(const Ball *b);
 
 void objects_reset(Sim *sim);
+void objects_update(Sim *sim);
 void objects_collide(Sim *sim);
 
 void physball_to_group(const Sim *sim, PhysBall *b, int group);
 void collide_ball_with_stage(const Sim *sim, PhysBall *b);
 void collide_ball_with_plane(const Sim *sim, PhysBall *b, const ColiPlane *plane);
+void collide_ball_with_jamabar(const Sim *sim, PhysBall *b, Stobj *o);
 int raycast_stage_down(const Sim *sim, Vec pos, Vec *hit, Vec *normal);
 int ball_fell_out(const Sim *sim, const Ball *ball);
 

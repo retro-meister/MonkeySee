@@ -134,6 +134,11 @@ typedef struct {
 } StageGroup;
 
 typedef struct {
+    Vec center;
+    float radius;
+} ModelBound;
+
+typedef struct {
     int game;
     int stage_id;
     float loop_start_seconds;
@@ -145,9 +150,12 @@ typedef struct {
     int has_button_animation;
     int group_count;
     StageGroup *groups;
+    ModelBound bumper_model;
+    ModelBound jamabar_model;
 } Stage;
 
 const char *stage_load(Iso *iso, int stage_id, Stage *stage);
 void stage_free(Stage *stage);
+const char *stage_load_models(Iso *iso, Stage *stage);
 
 #endif

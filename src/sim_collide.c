@@ -524,3 +524,87 @@ int ball_fell_out(const Sim *sim, const Ball *ball)
     }
     return 0;
 }
+
+typedef struct {
+    Vec pos;
+    Vec normal;
+    float width;
+    float height;
+} ColiRect;
+
+static const ColiRect jamabar_rects[4] = {
+    {{0.0f, 0.5f, 1.75f}, {0.0f, 0.0f, 1.0f}, 1.0f, 1.0f},
+    {{-0.5f, 0.5f, 0.0f}, {-1.0f, 0.0f, 0.0f}, 3.5f, 1.0f},
+    {{0.0f, 0.5f, -1.75f}, {0.0f, 0.0f, -1.0f}, 1.0f, 1.0f},
+    {{0.5f, 0.5f, 0.0f}, {1.0f, 0.0f, 0.0f}, 3.5f, 1.0f},
+};
+
+static void collide_rect_edge(const Sim *sim, PhysBall *b, const Mtx *m, int vertical, float a, float z, Vec point)
+{
+    float sq = sum_sq2(a, z);
+    if (sq > b->radius * b->radius) return;
+    Vec n;
+    if (sq > FLT_EPSILON) {
+        float k = mu_rsqrt(sim->mu, sq);
+        n = vertical ? (Vec){0.0f, a * k, z * k} : (Vec){a * k, 0.0f, z * k};
+    } else {
+        float sign = (vertical ? point.y : point.x) < 0.0f ? -1.0f : 1.0f;
+        n = vertical ? (Vec){0.0f, sign, 0.0f} : (Vec){sign, 0.0f, 0.0f};
+    }
+    ColiPlane plane;
+    plane.normal = mtx_tf_vec(m, n);
+    plane.point = mtx_tf_point(m, point);
+    collide_ball_with_plane(sim, b, &plane);
+}
+
+static void collide_rect(const Sim *sim, PhysBall *b, const ColiRect *r)
+{
+    const MathUtil *mu = sim->mu;
+    Vec t = {b->prev_pos.x - r->pos.x, b->prev_pos.y - r->pos.y, b->prev_pos.z - r->pos.z};
+    if ((double)((t.x * r->normal.x + t.y * r->normal.y) + t.z * r->normal.z) < 0.0) return;
+    t = (Vec){b->pos.x - r->pos.x, b->pos.y - r->pos.y, b->pos.z - r->pos.z};
+    if ((t.x * r->normal.x + t.y * r->normal.y) + t.z * r->normal.z > b->radius) return;
+    Mtx m = mtx_translation(r->pos);
+    mtx_rotate_y(mu, &m, wrap_s16(mu_atan2(mu, r->normal.x, r->normal.z)));
+    mtx_rotate_x(mu, &m, wrap_s16(-mu_atan2(mu, r->normal.y, mu_sqrt(mu, sum_sq2(r->normal.x, r->normal.z)))));
+    Vec p = mtx_rigid_inv_tf_point(&m, b->pos);
+    float hw = (float)(0.5 * (double)r->width), hh = (float)(0.5 * (double)r->height);
+    if (p.x < -hw - b->radius || p.x > hw + b->radius || p.y < -hh - b->radius || p.y > hh + b->radius) return;
+    if (p.x < -hw) {
+        collide_rect_edge(sim, b, &m, 0, p.x + hw, p.z, (Vec){-hw, 0.0f, 0.0f});
+    } else if (p.x > hw) {
+        collide_rect_edge(sim, b, &m, 0, p.x - hw, p.z, (Vec){hw, 0.0f, 0.0f});
+    } else if (p.y < -hh) {
+        collide_rect_edge(sim, b, &m, 1, p.y + hh, p.z, (Vec){0.0f, -hh, 0.0f});
+    } else if (p.y > hh) {
+        collide_rect_edge(sim, b, &m, 1, p.y - hh, p.z, (Vec){0.0f, hh, 0.0f});
+    } else {
+        ColiPlane plane = {r->pos, r->normal};
+        collide_ball_with_plane(sim, b, &plane);
+    }
+}
+
+void collide_ball_with_jamabar(const Sim *sim, PhysBall *b, Stobj *o)
+{
+    const MathUtil *mu = sim->mu;
+    Mtx m = mtx_translation(o->pos);
+    mtx_rotate_x(mu, &m, o->rot.x);
+    mtx_rotate_y(mu, &m, o->rot.y);
+    mtx_rotate_z(mu, &m, o->rot.z);
+    b->pos = mtx_rigid_inv_tf_point(&m, b->pos);
+    b->prev_pos = mtx_rigid_inv_tf_point(&m, b->prev_pos);
+    b->vel = mtx_rigid_inv_tf_vec(&m, b->vel);
+    Vec before = b->pos;
+    for (int i = 0; i < 4; i++) collide_rect(sim, b, &jamabar_rects[i]);
+    float shift = (float)(0.75 * (double)(b->pos.z - before.z));
+    o->local_pos.z -= shift;
+    b->pos.z += shift;
+    float bar_vel = o->local_vel.z;
+    if ((double)(shift * bar_vel) > 0.0) {
+        o->local_vel.z = (float)((double)o->local_vel.z * 0.5);
+        b->vel.z = (float)((double)b->vel.z + 2.5 * (double)(bar_vel - o->local_vel.z));
+    }
+    b->pos = mtx_tf_point(&m, b->pos);
+    b->prev_pos = mtx_tf_point(&m, b->prev_pos);
+    b->vel = mtx_tf_vec(&m, b->vel);
+}

@@ -11,6 +11,7 @@ add_executable(monkeysee
     src/replay.c
     src/iso.c
     src/stage.c
+    src/models.c
     src/mathutil.c
     src/sim.c
     src/sim_ball.c

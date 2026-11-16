@@ -31,24 +31,29 @@ const char *sim_ready(Sim *sim, int stage_timer)
     stage_reset(sim);
     objects_reset(sim);
     sim->stage_timer = 0x77;
+    sim->world_down = (Vec){0.0f, -1.0f, 0.0f};
     ape_init(sim, sim->stage->start_rot.y);
     ball_ready(sim);
+    objects_update(sim);
     ape_step(sim);
     int timer = 0;
     for (; timer < stage_timer - SIM_READY_FRAMES; timer++) {
         stage_animate(sim, timer);
         ball_wait(sim);
+        objects_update(sim);
         objects_collide(sim);
         ape_step(sim);
     }
     stage_animate(sim, timer);
     ball_drop(sim);
+    objects_update(sim);
     objects_collide(sim);
     ape_step(sim);
     int16_t camera_yaw = camera_ready_yaw(sim);
     for (int i = 0; i < SIM_READY_FRAMES; i++) {
         stage_animate(sim, ++timer);
         ball_step(sim, 0, 0, camera_yaw);
+        objects_update(sim);
         objects_collide(sim);
         ape_step(sim);
     }
@@ -60,9 +65,14 @@ const char *sim_ready(Sim *sim, int stage_timer)
 void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z)
 {
     Ball *b = &sim->ball;
+    Mtx tilt = mtx_identity();
+    mtx_rotate_x(sim->mu, &tilt, tilt_x);
+    mtx_rotate_z(sim->mu, &tilt, tilt_z);
+    sim->world_down = mtx_rigid_inv_tf_vec(&tilt, (Vec){0.0f, -1.0f, 0.0f});
     stage_animate(sim, sim->stage_timer);
     ball_step(sim, tilt_x, tilt_z, sim->camera.yaw);
     ball_update_facing(sim);
+    objects_update(sim);
     sim->recorded = *b;
     objects_collide(sim);
     int fell_before = (b->flags & BALL_FLAG_FALLOUT) != 0;
