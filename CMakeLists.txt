@@ -8,6 +8,7 @@ set(CMAKE_C_EXTENSIONS OFF)
 add_executable(monkeysee
     src/main.c
     src/card.c
+    src/replay.c
 )
 
 if(MSVC)
