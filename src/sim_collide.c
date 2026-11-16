@@ -679,20 +679,6 @@ int ball_fell_out(const Sim *sim, const Ball *ball)
     return 0;
 }
 
-typedef struct {
-    Vec pos;
-    Vec normal;
-    float width;
-    float height;
-} ColiRect;
-
-static const ColiRect jamabar_rects[4] = {
-    {{0.0f, 0.5f, 1.75f}, {0.0f, 0.0f, 1.0f}, 1.0f, 1.0f},
-    {{-0.5f, 0.5f, 0.0f}, {-1.0f, 0.0f, 0.0f}, 3.5f, 1.0f},
-    {{0.0f, 0.5f, -1.75f}, {0.0f, 0.0f, -1.0f}, 1.0f, 1.0f},
-    {{0.5f, 0.5f, 0.0f}, {1.0f, 0.0f, 0.0f}, 3.5f, 1.0f},
-};
-
 static void collide_rect_edge(const Sim *sim, PhysBall *b, const Mtx *m, int vertical, float a, float z, Vec point)
 {
     float sq = sum_sq2(a, z);
@@ -711,7 +697,7 @@ static void collide_rect_edge(const Sim *sim, PhysBall *b, const Mtx *m, int ver
     collide_ball_with_plane(sim->game, b, &plane);
 }
 
-static void collide_rect(const Sim *sim, PhysBall *b, const ColiRect *r)
+void collide_rect(const Sim *sim, PhysBall *b, const ColiRect *r)
 {
     int game = sim->game;
     Vec t = {b->prev_pos.x - r->pos.x, b->prev_pos.y - r->pos.y, b->prev_pos.z - r->pos.z};
@@ -736,28 +722,4 @@ static void collide_rect(const Sim *sim, PhysBall *b, const ColiRect *r)
         ColiPlane plane = {r->pos, r->normal};
         collide_ball_with_plane(sim->game, b, &plane);
     }
-}
-
-void collide_ball_with_jamabar(const Sim *sim, PhysBall *b, Stobj *o)
-{
-    Mtx m = mtx_translation(o->pos);
-    mtx_rotate_x(&m, o->rot.x);
-    mtx_rotate_y(&m, o->rot.y);
-    mtx_rotate_z(&m, o->rot.z);
-    b->pos = mtx_rigid_inv_tf_point(&m, b->pos);
-    b->prev_pos = mtx_rigid_inv_tf_point(&m, b->prev_pos);
-    b->vel = mtx_rigid_inv_tf_vec(&m, b->vel);
-    Vec before = b->pos;
-    for (int i = 0; i < 4; i++) collide_rect(sim, b, &jamabar_rects[i]);
-    float shift = (float)(0.75 * (double)(b->pos.z - before.z));
-    o->local_pos.z -= shift;
-    b->pos.z += shift;
-    float bar_vel = o->local_vel.z;
-    if ((double)(shift * bar_vel) > 0.0) {
-        o->local_vel.z = (float)((double)o->local_vel.z * 0.5);
-        b->vel.z = (float)((double)b->vel.z + 2.5 * (double)(bar_vel - o->local_vel.z));
-    }
-    b->pos = mtx_tf_point(&m, b->pos);
-    b->prev_pos = mtx_tf_point(&m, b->prev_pos);
-    b->vel = mtx_tf_vec(&m, b->vel);
 }

@@ -19,7 +19,6 @@ add_executable(monkeysee
     src/sim_stage.c
     src/sim_objects.c
     src/sim_camera.c
-    src/verify.c
     src/recover.c
     src/input.c
     src/motion.c

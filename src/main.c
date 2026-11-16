@@ -8,7 +8,6 @@
 #include "mathutil.h"
 #include "sim.h"
 #include "stage.h"
-#include "verify.h"
 #include "recover.h"
 
 enum { EXIT_OK = 0, EXIT_ERROR = 1, EXIT_USAGE = 2, EXIT_DESYNC = 3 };

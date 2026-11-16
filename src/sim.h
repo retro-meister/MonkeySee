@@ -49,6 +49,13 @@ typedef struct {
 } ColiPlane;
 
 typedef struct {
+    Vec pos;
+    Vec normal;
+    float width;
+    float height;
+} ColiRect;
+
+typedef struct {
     uint32_t flags;
     Vec pos;
     Vec prev_pos;
@@ -230,7 +237,7 @@ void physball_to_group(const Sim *sim, PhysBall *b, int group);
 Mtx object_mtx(Vec pos, S16Vec rot);
 void collide_ball_with_stage(Sim *sim, PhysBall *b);
 void collide_ball_with_plane(int game, PhysBall *b, const ColiPlane *plane);
-void collide_ball_with_jamabar(const Sim *sim, PhysBall *b, Stobj *o);
+void collide_rect(const Sim *sim, PhysBall *b, const ColiRect *r);
 void collide_ball_with_cylinder(const Sim *sim, PhysBall *b, const StageCylinder *c);
 int moving_spheres_touch(Vec prev, Vec pos, Vec other_prev, Vec other_pos, float radius, float other_radius);
 int raycast_stage_down(const Sim *sim, Vec pos, Vec *hit, Vec *normal);

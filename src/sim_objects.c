@@ -451,6 +451,37 @@ static void moving_spheres_contact(const Sim *sim, Vec prev, Vec *pos, Vec other
     other_pos->z = other_prev.z + t * (other_pos->z - other_prev.z);
 }
 
+static const ColiRect jamabar_rects[4] = {
+    {{0.0f, 0.5f, 1.75f}, {0.0f, 0.0f, 1.0f}, 1.0f, 1.0f},
+    {{-0.5f, 0.5f, 0.0f}, {-1.0f, 0.0f, 0.0f}, 3.5f, 1.0f},
+    {{0.0f, 0.5f, -1.75f}, {0.0f, 0.0f, -1.0f}, 1.0f, 1.0f},
+    {{0.5f, 0.5f, 0.0f}, {1.0f, 0.0f, 0.0f}, 3.5f, 1.0f},
+};
+
+static void collide_jamabar(const Sim *sim, PhysBall *b, Stobj *o)
+{
+    Mtx m = mtx_translation(o->pos);
+    mtx_rotate_x(&m, o->rot.x);
+    mtx_rotate_y(&m, o->rot.y);
+    mtx_rotate_z(&m, o->rot.z);
+    b->pos = mtx_rigid_inv_tf_point(&m, b->pos);
+    b->prev_pos = mtx_rigid_inv_tf_point(&m, b->prev_pos);
+    b->vel = mtx_rigid_inv_tf_vec(&m, b->vel);
+    Vec before = b->pos;
+    for (int i = 0; i < 4; i++) collide_rect(sim, b, &jamabar_rects[i]);
+    float shift = (float)(0.75 * (double)(b->pos.z - before.z));
+    o->local_pos.z -= shift;
+    b->pos.z += shift;
+    float bar_vel = o->local_vel.z;
+    if ((double)(shift * bar_vel) > 0.0) {
+        o->local_vel.z = (float)((double)o->local_vel.z * 0.5);
+        b->vel.z = (float)((double)b->vel.z + 2.5 * (double)(bar_vel - o->local_vel.z));
+    }
+    b->pos = mtx_tf_point(&m, b->pos);
+    b->prev_pos = mtx_tf_point(&m, b->prev_pos);
+    b->vel = mtx_tf_vec(&m, b->vel);
+}
+
 static void collide_bumper(Sim *sim, PhysBall *pb, const Stobj *o)
 {
     Vec contact = o->position;
@@ -608,7 +639,7 @@ void objects_collide(Sim *sim)
         if (pb.group != o->group) physball_to_group(sim, &pb, o->group);
         if (!moving_spheres_touch(pb.prev_pos, pb.pos, o->prev_position, o->position, pb.radius, o->radius)) continue;
         if (o->type == STOBJ_BUMPER) collide_bumper(sim, &pb, o);
-        else if (o->type == STOBJ_JAMABAR) collide_ball_with_jamabar(sim, &pb, o);
+        else if (o->type == STOBJ_JAMABAR) collide_jamabar(sim, &pb, o);
         else if (o->type == STOBJ_BUTTON) collide_button(sim, &pb, o);
         else if (o->type == STOBJ_RETURN_GATE) collide_return_gate(&pb, o);
         else if (o->type == STOBJ_GOAL_TAPE) collide_tape(sim, &pb, o);
