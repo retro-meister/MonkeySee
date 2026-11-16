@@ -55,6 +55,12 @@ double frsqrte(double x)
     memcpy(&bits, &x, sizeof bits);
     int64_t mantissa = bits & ((1ll << 52) - 1);
     int64_t exponent = bits & (0x7FFll << 52);
+    if (exponent == 0 && mantissa == 0) return copysign(INFINITY, x);
+    if (exponent == (0x7FFll << 52)) {
+        if (mantissa != 0) return x + x;
+        return bits < 0 ? NAN : 0.0;
+    }
+    if (bits < 0) return NAN;
     if (exponent == 0) {
         do {
             exponent -= 1ll << 52;
