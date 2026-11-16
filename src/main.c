@@ -57,6 +57,13 @@ static int cmd_stage(const char *iso_path, const char *id_text)
         printf("%3d  %9d  %-9s  %-8s  %04x   (%g, %g, %g)\n", i, g->triangle_count, grid,
                g->has_animation ? "yes" : "no", g->anim_flags, g->conveyor.x, g->conveyor.y, g->conveyor.z);
     }
+    printf("\n  #  goals  bumpers  jamabars  bananas  cones  spheres  cylinders  fallout  buttons  wormholes\n");
+    for (int i = 0; i < stage.group_count; i++) {
+        const StageGroup *g = &stage.groups[i];
+        printf("%3d  %5d  %7d  %8d  %7d  %5d  %7d  %9d  %7d  %7d  %9d\n", i, g->goal_count, g->bumper_count,
+               g->jamabar_count, g->banana_count, g->cone_count, g->sphere_count, g->cylinder_count,
+               g->fallout_volume_count, g->button_count, g->wormhole_count);
+    }
     stage_free(&stage);
     return EXIT_OK;
 }

@@ -28,12 +28,17 @@
 #define SMB1_GROUP_GRID 0x20
 #define SMB1_GROUP_GRID_LAYOUT 0x24
 #define SMB1_GROUP_CONVEYOR 0xB8
+#define SMB1_GROUP_GOALS 0x3C
 
 #define SMB2_GROUP_SIZE 0x49C
 #define SMB2_GROUP_CONVEYOR 0x18
 #define SMB2_GROUP_TRIANGLES 0x24
 #define SMB2_GROUP_GRID 0x28
 #define SMB2_GROUP_GRID_LAYOUT 0x2C
+#define SMB2_GROUP_GOALS 0x44
+#define SMB2_GROUP_FALLOUT_VOLUMES 0x7C
+#define SMB2_GROUP_BUTTONS 0xA8
+#define SMB2_GROUP_WORMHOLES 0xC4
 #define SMB2_GROUP_ANIM_GROUP_ID 0xA4
 #define SMB2_GROUP_BOUND_SPHERE 0xB4
 #define SMB2_GROUP_SEESAW_SENSITIVITY 0xB8
@@ -42,6 +47,13 @@
 #define SMB2_GROUP_PLAYBACK_STATE 0xCC
 #define SMB2_GROUP_LOOP_START 0xD0
 #define SMB2_GROUP_LOOP_END 0xD4
+
+#define GROUP_BUMPERS 0x4C
+#define GROUP_JAMABARS 0x54
+#define GROUP_BANANAS 0x5C
+#define GROUP_CONES 0x64
+#define GROUP_SPHERES 0x6C
+#define GROUP_CYLINDERS 0x74
 
 #define GRID_ORIGIN_X 0x00
 #define GRID_ORIGIN_Z 0x04
@@ -53,6 +65,15 @@
 #define TRACK_SIZE 8
 #define KEYFRAME_SIZE 20
 #define TRIANGLE_SIZE 0x40
+#define GOAL_SIZE 0x14
+#define PLACEMENT_SIZE 0x20
+#define BANANA_SIZE 0x10
+#define SPHERE_SIZE 0x14
+#define CYLINDER_SIZE 0x1C
+#define FALLOUT_VOLUME_SIZE 0x20
+#define BUTTON_SIZE 0x18
+#define WORMHOLE_SIZE 0x1C
+#define WORMHOLE_DESTINATION 0x18
 
 typedef struct {
     const uint8_t *data;
@@ -72,6 +93,11 @@ static int in_range(Reader *r, uint32_t offset, size_t len)
 static uint32_t read_u32(Reader *r, uint32_t offset)
 {
     return in_range(r, offset, 4) ? be32(r->data + offset) : 0;
+}
+
+static uint8_t read_u8(Reader *r, uint32_t offset)
+{
+    return in_range(r, offset, 1) ? r->data[offset] : 0;
 }
 
 static uint16_t read_u16(Reader *r, uint32_t offset)
@@ -194,6 +220,174 @@ static int read_triangles(Reader *r, uint32_t triangles, int count, StageGroup *
     return 1;
 }
 
+static int read_list(Reader *r, uint32_t header, uint32_t item_size, uint32_t *items)
+{
+    int32_t count = (int32_t)read_u32(r, header);
+    *items = read_u32(r, header + 4);
+    if (count <= 0 || !*items) return 0;
+    if (!in_range(r, *items, (size_t)count * item_size)) return 0;
+    return count;
+}
+
+static void *alloc_items(int count, size_t size)
+{
+    return calloc(count ? (size_t)count : 1, size);
+}
+
+static int read_goals(Reader *r, uint32_t header, StageGroup *g)
+{
+    uint32_t items;
+    int count = read_list(r, header, GOAL_SIZE, &items);
+    g->goals = alloc_items(count, sizeof *g->goals);
+    if (!g->goals) return 0;
+    g->goal_count = count;
+    for (int i = 0; i < count; i++) {
+        uint32_t o = items + (uint32_t)i * GOAL_SIZE;
+        g->goals[i].pos = read_vec(r, o);
+        g->goals[i].rot = read_s16vec(r, o + 0x0C);
+        g->goals[i].type = read_u8(r, o + 0x12);
+    }
+    return 1;
+}
+
+static int read_placements(Reader *r, uint32_t header, int *count_out, StagePlacement **out)
+{
+    uint32_t items;
+    int count = read_list(r, header, PLACEMENT_SIZE, &items);
+    StagePlacement *p = alloc_items(count, sizeof *p);
+    if (!p) return 0;
+    *out = p;
+    *count_out = count;
+    for (int i = 0; i < count; i++) {
+        uint32_t o = items + (uint32_t)i * PLACEMENT_SIZE;
+        p[i].pos = read_vec(r, o);
+        p[i].rot = read_s16vec(r, o + 0x0C);
+        p[i].scale = read_vec(r, o + 0x14);
+    }
+    return 1;
+}
+
+static int read_bananas(Reader *r, uint32_t header, StageGroup *g)
+{
+    uint32_t items;
+    int count = read_list(r, header, BANANA_SIZE, &items);
+    g->bananas = alloc_items(count, sizeof *g->bananas);
+    if (!g->bananas) return 0;
+    g->banana_count = count;
+    for (int i = 0; i < count; i++) {
+        uint32_t o = items + (uint32_t)i * BANANA_SIZE;
+        g->bananas[i].pos = read_vec(r, o);
+        g->bananas[i].type = read_u32(r, o + 0x0C);
+    }
+    return 1;
+}
+
+static int read_spheres(Reader *r, uint32_t header, StageGroup *g)
+{
+    uint32_t items;
+    int count = read_list(r, header, SPHERE_SIZE, &items);
+    g->spheres = alloc_items(count, sizeof *g->spheres);
+    if (!g->spheres) return 0;
+    g->sphere_count = count;
+    for (int i = 0; i < count; i++) {
+        uint32_t o = items + (uint32_t)i * SPHERE_SIZE;
+        g->spheres[i].pos = read_vec(r, o);
+        g->spheres[i].radius = read_f32(r, o + 0x0C);
+    }
+    return 1;
+}
+
+static int read_cylinders(Reader *r, uint32_t header, StageGroup *g)
+{
+    uint32_t items;
+    int count = read_list(r, header, CYLINDER_SIZE, &items);
+    g->cylinders = alloc_items(count, sizeof *g->cylinders);
+    if (!g->cylinders) return 0;
+    g->cylinder_count = count;
+    for (int i = 0; i < count; i++) {
+        uint32_t o = items + (uint32_t)i * CYLINDER_SIZE;
+        g->cylinders[i].pos = read_vec(r, o);
+        g->cylinders[i].radius = read_f32(r, o + 0x0C);
+        g->cylinders[i].height = read_f32(r, o + 0x10);
+        g->cylinders[i].rot = read_s16vec(r, o + 0x14);
+    }
+    return 1;
+}
+
+static int read_fallout_volumes(Reader *r, uint32_t header, StageGroup *g)
+{
+    uint32_t items;
+    int count = read_list(r, header, FALLOUT_VOLUME_SIZE, &items);
+    g->fallout_volumes = alloc_items(count, sizeof *g->fallout_volumes);
+    if (!g->fallout_volumes) return 0;
+    g->fallout_volume_count = count;
+    for (int i = 0; i < count; i++) {
+        uint32_t o = items + (uint32_t)i * FALLOUT_VOLUME_SIZE;
+        g->fallout_volumes[i].pos = read_vec(r, o);
+        g->fallout_volumes[i].size = read_vec(r, o + 0x0C);
+        g->fallout_volumes[i].rot = read_s16vec(r, o + 0x18);
+    }
+    return 1;
+}
+
+static int read_buttons(Reader *r, uint32_t header, StageGroup *g)
+{
+    uint32_t items;
+    int count = read_list(r, header, BUTTON_SIZE, &items);
+    g->buttons = alloc_items(count, sizeof *g->buttons);
+    if (!g->buttons) return 0;
+    g->button_count = count;
+    for (int i = 0; i < count; i++) {
+        uint32_t o = items + (uint32_t)i * BUTTON_SIZE;
+        g->buttons[i].pos = read_vec(r, o);
+        g->buttons[i].rot = read_s16vec(r, o + 0x0C);
+        g->buttons[i].playback_state = read_u16(r, o + 0x12);
+        g->buttons[i].anim_group_id = read_u16(r, o + 0x14);
+    }
+    return 1;
+}
+
+static int read_wormholes(Reader *r, uint32_t header, StageGroup *g)
+{
+    uint32_t items;
+    int count = read_list(r, header, WORMHOLE_SIZE, &items);
+    g->wormholes = alloc_items(count, sizeof *g->wormholes);
+    if (!g->wormholes) return 0;
+    g->wormhole_count = count;
+    for (int i = 0; i < count; i++) {
+        uint32_t o = items + (uint32_t)i * WORMHOLE_SIZE;
+        g->wormholes[i].flags = read_u32(r, o);
+        g->wormholes[i].pos = read_vec(r, o + 0x04);
+        g->wormholes[i].rot = read_s16vec(r, o + 0x10);
+        g->wormholes[i].dest_group = -1;
+        g->wormholes[i].dest_index = -1;
+    }
+    return 1;
+}
+
+static uint32_t wormhole_items(Reader *r, uint32_t groups, int group)
+{
+    return read_u32(r, groups + (uint32_t)group * SMB2_GROUP_SIZE + SMB2_GROUP_WORMHOLES + 4);
+}
+
+static void link_wormholes(Reader *r, Stage *stage, uint32_t groups)
+{
+    for (int g = 0; g < stage->group_count; g++) {
+        uint32_t items = wormhole_items(r, groups, g);
+        for (int i = 0; i < stage->groups[g].wormhole_count; i++) {
+            uint32_t dest = read_u32(r, items + (uint32_t)i * WORMHOLE_SIZE + WORMHOLE_DESTINATION);
+            for (int d = 0; d < stage->group_count; d++) {
+                uint32_t list = wormhole_items(r, groups, d);
+                uint32_t list_size = (uint32_t)stage->groups[d].wormhole_count * WORMHOLE_SIZE;
+                if (dest < list || dest - list >= list_size || (dest - list) % WORMHOLE_SIZE) continue;
+                stage->groups[g].wormholes[i].dest_group = d;
+                stage->groups[g].wormholes[i].dest_index = (int)((dest - list) / WORMHOLE_SIZE);
+                break;
+            }
+        }
+    }
+}
+
 static int read_group(Reader *r, const Stage *stage, uint32_t base, StageGroup *g)
 {
     int smb2 = stage->game == GAME_SMB2;
@@ -212,11 +406,22 @@ static int read_group(Reader *r, const Stage *stage, uint32_t base, StageGroup *
     if (!read_grid(r, layout, cells, &g->grid, &max_triangle)) return 0;
     if (triangles && !read_triangles(r, triangles, max_triangle + 1, g)) return 0;
 
+    if (!read_goals(r, base + (smb2 ? SMB2_GROUP_GOALS : SMB1_GROUP_GOALS), g)) return 0;
+    if (!read_placements(r, base + GROUP_BUMPERS, &g->bumper_count, &g->bumpers)) return 0;
+    if (!read_placements(r, base + GROUP_JAMABARS, &g->jamabar_count, &g->jamabars)) return 0;
+    if (!read_bananas(r, base + GROUP_BANANAS, g)) return 0;
+    if (!read_placements(r, base + GROUP_CONES, &g->cone_count, &g->cones)) return 0;
+    if (!read_spheres(r, base + GROUP_SPHERES, g)) return 0;
+    if (!read_cylinders(r, base + GROUP_CYLINDERS, g)) return 0;
+
     if (!smb2) {
         g->loop_start_seconds = stage->loop_start_seconds;
         g->loop_end_seconds = stage->loop_end_seconds;
         return !r->bad;
     }
+    if (!read_fallout_volumes(r, base + SMB2_GROUP_FALLOUT_VOLUMES, g)) return 0;
+    if (!read_buttons(r, base + SMB2_GROUP_BUTTONS, g)) return 0;
+    if (!read_wormholes(r, base + SMB2_GROUP_WORMHOLES, g)) return 0;
     g->anim_group_id = read_u16(r, base + SMB2_GROUP_ANIM_GROUP_ID);
     g->seesaw_sensitivity = read_f32(r, base + SMB2_GROUP_SEESAW_SENSITIVITY);
     g->seesaw_friction = read_f32(r, base + SMB2_GROUP_SEESAW_FRICTION);
@@ -265,6 +470,7 @@ static const char *parse_stage(Reader *r, Stage *stage)
     stage->group_count = group_count;
     for (int i = 0; i < group_count; i++)
         if (!read_group(r, stage, groups + (uint32_t)i * group_size, &stage->groups[i])) return "stage file is corrupt";
+    if (stage->game == GAME_SMB2) link_wormholes(r, stage, groups);
     return r->bad ? "stage file is corrupt" : NULL;
 }
 
@@ -309,6 +515,16 @@ void stage_free(Stage *stage)
         free(g->triangles);
         free(g->grid.cell_start);
         free(g->grid.cell_triangles);
+        free(g->goals);
+        free(g->bumpers);
+        free(g->jamabars);
+        free(g->bananas);
+        free(g->cones);
+        free(g->spheres);
+        free(g->cylinders);
+        free(g->fallout_volumes);
+        free(g->buttons);
+        free(g->wormholes);
     }
     free(stage->groups);
     stage->groups = NULL;

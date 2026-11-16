@@ -42,6 +42,56 @@ typedef struct {
 } StageGrid;
 
 typedef struct {
+    Vec pos;
+    S16Vec rot;
+    uint8_t type;
+} StageGoal;
+
+typedef struct {
+    Vec pos;
+    S16Vec rot;
+    Vec scale;
+} StagePlacement;
+
+typedef struct {
+    Vec pos;
+    uint32_t type;
+} StageBanana;
+
+typedef struct {
+    Vec pos;
+    float radius;
+} StageSphere;
+
+typedef struct {
+    Vec pos;
+    float radius;
+    float height;
+    S16Vec rot;
+} StageCylinder;
+
+typedef struct {
+    Vec pos;
+    Vec size;
+    S16Vec rot;
+} StageFalloutVolume;
+
+typedef struct {
+    Vec pos;
+    S16Vec rot;
+    uint16_t playback_state;
+    uint16_t anim_group_id;
+} StageButton;
+
+typedef struct {
+    uint32_t flags;
+    Vec pos;
+    S16Vec rot;
+    int dest_group;
+    int dest_index;
+} StageWormhole;
+
+typedef struct {
     Vec origin;
     S16Vec rot;
     uint16_t anim_flags;
@@ -51,6 +101,26 @@ typedef struct {
     int triangle_count;
     StageTriangle *triangles;
     StageGrid grid;
+    int goal_count;
+    StageGoal *goals;
+    int bumper_count;
+    StagePlacement *bumpers;
+    int jamabar_count;
+    StagePlacement *jamabars;
+    int banana_count;
+    StageBanana *bananas;
+    int cone_count;
+    StagePlacement *cones;
+    int sphere_count;
+    StageSphere *spheres;
+    int cylinder_count;
+    StageCylinder *cylinders;
+    int fallout_volume_count;
+    StageFalloutVolume *fallout_volumes;
+    int button_count;
+    StageButton *buttons;
+    int wormhole_count;
+    StageWormhole *wormholes;
     uint16_t anim_group_id;
     uint32_t initial_playback_state;
     float loop_start_seconds;
