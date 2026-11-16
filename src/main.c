@@ -13,49 +13,36 @@ static void usage(FILE *out)
             "usage: monkeysee <command> [args]\n"
             "\n"
             "commands:\n"
-            "  list <card>    list the replays on a memory card image (.raw) or .gci\n");
+            "  list <card>    list the replays on a memory card image (.raw) or .gci\n"
+            "  dump <card>    print every decoded field of every replay (for debugging)\n");
 }
 
-static unsigned char *read_file(const char *path, size_t *size)
+static uint8_t *read_file(const char *path, size_t *size)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
         fprintf(stderr, "monkeysee: cannot open %s\n", path);
         return NULL;
     }
-    unsigned char *buf = NULL;
-    size_t len = 0, cap = 0;
-    for (;;) {
-        if (len == cap) {
-            cap = cap ? cap * 2 : 1 << 20;
-            unsigned char *grown = realloc(buf, cap);
-            if (!grown) {
-                fprintf(stderr, "monkeysee: out of memory reading %s\n", path);
-                free(buf);
-                fclose(f);
-                return NULL;
-            }
-            buf = grown;
-        }
-        size_t got = fread(buf + len, 1, cap - len, f);
-        len += got;
-        if (got == 0) break;
-    }
-    int failed = ferror(f);
-    fclose(f);
-    if (failed) {
-        fprintf(stderr, "monkeysee: error reading %s\n", path);
+    uint8_t *buf = NULL;
+    long len = -1;
+    if (fseek(f, 0, SEEK_END) == 0) len = ftell(f);
+    if (len >= 0 && fseek(f, 0, SEEK_SET) == 0) buf = malloc(len ? (size_t)len : 1);
+    if (!buf || fread(buf, 1, (size_t)len, f) != (size_t)len) {
+        fprintf(stderr, "monkeysee: cannot read %s\n", path);
         free(buf);
+        fclose(f);
         return NULL;
     }
-    *size = len;
+    fclose(f);
+    *size = (size_t)len;
     return buf;
 }
 
 static int load_card(const char *path, Card *card)
 {
     size_t size;
-    unsigned char *buf = read_file(path, &size);
+    uint8_t *buf = read_file(path, &size);
     if (!buf) return 0;
     const char *err = card_parse(buf, size, card);
     free(buf);
@@ -132,10 +119,11 @@ static int cmd_list(const char *path)
     qsort(replays, (size_t)count, sizeof *replays, compare_replays);
 
     static const char *characters[] = {"AiAi", "MeeMee", "Baby", "GonGon"};
+    int character_count = (int)(sizeof characters / sizeof characters[0]);
     printf("  #  label  outcome   frames  character  stage  crc\n");
     for (int i = 0; i < count; i++) {
         const Replay *r = &replays[i];
-        const char *character = r->character < 4 ? characters[r->character] : "?";
+        const char *character = r->character < character_count ? characters[r->character] : "?";
         printf("%3d  %-5s  %-8s  %6d  %-9s  %5u  %s\n", i, r->label, replay_outcome(r), r->frame_count, character,
                r->stage_id, r->crc_ok ? "ok" : "bad");
         replay_free(&replays[i]);

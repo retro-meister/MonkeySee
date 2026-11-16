@@ -6,7 +6,17 @@
 #include "bytes.h"
 
 #define HEADER_SIZE 0x440
+#define HEADER_GAME_ID 0x000
+#define HEADER_FST_OFFSET 0x424
+#define HEADER_FST_SIZE 0x428
+
 #define FST_ENTRY_SIZE 12
+#define FST_ENTRY_COUNT 0x8
+#define ENTRY_IS_DIRECTORY 0x0
+#define ENTRY_NAME_OFFSET 0x0
+#define ENTRY_FILE_OFFSET 0x4
+#define ENTRY_FILE_SIZE 0x8
+#define ENTRY_DIRECTORY_END 0x8
 
 static int read_at(Iso *iso, uint32_t offset, void *buf, size_t len)
 {
@@ -17,43 +27,36 @@ static int read_at(Iso *iso, uint32_t offset, void *buf, size_t len)
 
 const char *iso_open(const char *path, Iso *iso)
 {
+    const char *err;
     memset(iso, 0, sizeof *iso);
     iso->fp = fopen(path, "rb");
     if (!iso->fp) return "cannot open disc image";
-    if (fseek(iso->fp, 0, SEEK_END) != 0 || (iso->size = ftell(iso->fp)) < HEADER_SIZE) {
-        iso_close(iso);
-        return "not a GameCube disc image";
-    }
 
+    err = "not a GameCube disc image";
+    if (fseek(iso->fp, 0, SEEK_END) != 0) goto fail;
+    iso->size = ftell(iso->fp);
     uint8_t header[HEADER_SIZE];
-    if (!read_at(iso, 0, header, sizeof header)) {
-        iso_close(iso);
-        return "cannot read disc header";
-    }
-    memcpy(iso->game_id, header, 6);
+    if (iso->size < HEADER_SIZE || !read_at(iso, 0, header, sizeof header)) goto fail;
+    memcpy(iso->game_id, header + HEADER_GAME_ID, 6);
     iso->game_id[6] = '\0';
 
-    uint32_t fst_offset = be32(header + 0x424);
-    iso->fst_size = be32(header + 0x428);
-    if (iso->fst_size < FST_ENTRY_SIZE) {
-        iso_close(iso);
-        return "disc file table is missing";
-    }
+    err = "disc file table is missing";
+    iso->fst_size = be32(header + HEADER_FST_SIZE);
+    if (iso->fst_size < FST_ENTRY_SIZE) goto fail;
+    err = "out of memory";
     iso->fst = malloc(iso->fst_size);
-    if (!iso->fst) {
-        iso_close(iso);
-        return "out of memory";
-    }
-    if (!read_at(iso, fst_offset, iso->fst, iso->fst_size)) {
-        iso_close(iso);
-        return "cannot read disc file table";
-    }
-    iso->entry_count = be32(iso->fst + 8);
-    if (iso->entry_count == 0 || iso->entry_count > iso->fst_size / FST_ENTRY_SIZE) {
-        iso_close(iso);
-        return "disc file table is corrupt";
-    }
+    if (!iso->fst) goto fail;
+    err = "cannot read disc file table";
+    if (!read_at(iso, be32(header + HEADER_FST_OFFSET), iso->fst, iso->fst_size)) goto fail;
+
+    err = "disc file table is corrupt";
+    iso->entry_count = be32(iso->fst + FST_ENTRY_COUNT);
+    if (iso->entry_count == 0 || iso->entry_count > iso->fst_size / FST_ENTRY_SIZE) goto fail;
     return NULL;
+
+fail:
+    iso_close(iso);
+    return err;
 }
 
 void iso_close(Iso *iso)
@@ -63,10 +66,15 @@ void iso_close(Iso *iso)
     memset(iso, 0, sizeof *iso);
 }
 
-static int name_matches(const Iso *iso, uint32_t entry, const char *name, size_t len)
+static const uint8_t *entry_at(const Iso *iso, uint32_t index)
 {
-    uint32_t strings = iso->entry_count * FST_ENTRY_SIZE;
-    uint32_t offset = strings + (be32(iso->fst + entry * FST_ENTRY_SIZE) & 0xFFFFFF);
+    return iso->fst + index * FST_ENTRY_SIZE;
+}
+
+static int name_matches(const Iso *iso, uint32_t index, const char *name, size_t len)
+{
+    uint32_t names = iso->entry_count * FST_ENTRY_SIZE;
+    uint32_t offset = names + (be32(entry_at(iso, index) + ENTRY_NAME_OFFSET) & 0xFFFFFF);
     if (offset >= iso->fst_size || len > iso->fst_size - offset) return 0;
     const uint8_t *s = iso->fst + offset;
     for (size_t i = 0; i < len; i++) {
@@ -78,43 +86,45 @@ static int name_matches(const Iso *iso, uint32_t entry, const char *name, size_t
     return len == iso->fst_size - offset || s[len] == '\0';
 }
 
-static int64_t find_entry(const Iso *iso, const char *path)
+static int find_file(const Iso *iso, const char *path, uint32_t *found)
 {
-    uint32_t dir_end = iso->entry_count;
+    uint32_t directory_end = iso->entry_count;
     uint32_t i = 1;
     while (*path == '/') path++;
     while (*path) {
         size_t len = strcspn(path, "/");
-        int last = path[len] == '\0';
-        int found = 0;
-        while (i < dir_end) {
-            const uint8_t *e = iso->fst + i * FST_ENTRY_SIZE;
-            int is_dir = e[0] != 0;
-            uint32_t next = is_dir ? be32(e + 8) : i + 1;
-            if (next <= i || next > dir_end) return -1;
+        int last_component = path[len] == '\0';
+        for (;;) {
+            if (i >= directory_end) return 0;
+            const uint8_t *entry = entry_at(iso, i);
+            int is_directory = entry[ENTRY_IS_DIRECTORY] != 0;
+            uint32_t next = is_directory ? be32(entry + ENTRY_DIRECTORY_END) : i + 1;
+            if (next <= i || next > directory_end) return 0;
             if (name_matches(iso, i, path, len)) {
-                if (last) return is_dir ? -1 : (int64_t)i;
-                if (!is_dir) return -1;
-                dir_end = next;
+                if (last_component) {
+                    if (is_directory) return 0;
+                    *found = i;
+                    return 1;
+                }
+                if (!is_directory) return 0;
+                directory_end = next;
                 i++;
-                found = 1;
                 break;
             }
             i = next;
         }
-        if (!found) return -1;
         path += len;
         while (*path == '/') path++;
     }
-    return -1;
+    return 0;
 }
 
 const char *iso_read_file(Iso *iso, const char *path, uint8_t **data, size_t *size)
 {
-    int64_t entry = find_entry(iso, path);
-    if (entry < 0) return "file not found on disc";
-    const uint8_t *e = iso->fst + entry * FST_ENTRY_SIZE;
-    uint32_t offset = be32(e + 4), len = be32(e + 8);
+    uint32_t index;
+    if (!find_file(iso, path, &index)) return "file not found on disc";
+    const uint8_t *entry = entry_at(iso, index);
+    uint32_t offset = be32(entry + ENTRY_FILE_OFFSET), len = be32(entry + ENTRY_FILE_SIZE);
     uint8_t *buf = malloc(len ? len : 1);
     if (!buf) return "out of memory";
     if (!read_at(iso, offset, buf, len)) {
