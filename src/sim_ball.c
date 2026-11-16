@@ -42,6 +42,7 @@ void ball_ready(Sim *sim)
     b->pos.z = stage->start_pos.z;
     b->prev_pos = b->pos;
     b->transform = mtx_translation(b->pos);
+    b->prev_transform = mtx_identity();
     b->spin = (Quat){0.0f, 0.0f, 0.0f, 1.0f};
     b->ape_spin = b->spin;
     spin_update(sim);

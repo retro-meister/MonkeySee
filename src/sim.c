@@ -33,10 +33,12 @@ const char *sim_ready(Sim *sim, int stage_timer)
     sim->stage_timer = 0x77;
     sim->world_down = (Vec){0.0f, -1.0f, 0.0f};
     ape_init(sim, sim->stage->start_rot.y);
+    stage_animate(sim, 0);
     ball_ready(sim);
     objects_update(sim);
+    objects_collide(sim);
     ape_step(sim);
-    int timer = 0;
+    int timer = 1;
     for (; timer < stage_timer - SIM_READY_FRAMES; timer++) {
         stage_animate(sim, timer);
         ball_wait(sim);
