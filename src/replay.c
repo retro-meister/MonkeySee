@@ -166,7 +166,7 @@ static void read_frames(Replay *r, const uint8_t *planes, size_t stride)
 
 static const char *alloc_frames(Replay *r, int16_t count)
 {
-    if (count < 0) count = 0;
+    if (count < 0) return "replay has an invalid frame count";
     if (count > REPLAY_MAX_FRAMES) return "replay has too many frames";
     r->frame_count = count;
     r->frames = calloc(count ? (size_t)count : 1, sizeof *r->frames);
@@ -193,6 +193,7 @@ static const char *parse_smb1(const CardFile *file, Replay *r, uint8_t *decoded_
     int stored = be16(rle + SMB1_RLE_FLAGS) & SMB1_RLE_STORED;
     size_t decoded;
     size_t end = SMB1_RLE + rle_decode(rle, len - SMB1_RLE, SMB1_RLE_RUNS, stored, size, decoded_data, &decoded);
+    if (decoded < SMB1_HEADER_SIZE) return "replay header is truncated";
 
     const uint8_t *header = decoded_data;
     read_common_header(r, header);
@@ -208,6 +209,9 @@ static const char *parse_smb1(const CardFile *file, Replay *r, uint8_t *decoded_
 
     const char *err = alloc_frames(r, (int16_t)be16(header + HEADER_FRAME_COUNT));
     if (err) return err;
+    size_t required = SMB1_HEADER_SIZE;
+    if (r->frame_count > 0) required += (PLANE_COUNT - 1) * REPLAY_MAX_FRAMES + (size_t)r->frame_count;
+    if (decoded < required) return "replay data is truncated";
     read_frames(r, decoded_data + SMB1_HEADER_SIZE, REPLAY_MAX_FRAMES);
     return NULL;
 }
@@ -222,6 +226,7 @@ static const char *parse_smb2(const CardFile *file, Replay *r, uint8_t *decoded_
     if (size > SMB2_DECODED_SIZE) return "replay data too large";
     size_t decoded;
     size_t end = SMB2_RLE + rle_decode(rle, len - SMB2_RLE, SMB2_RLE_RUNS, 0, size, decoded_data, &decoded);
+    if (decoded < SMB2_HEADER_SIZE) return "replay header is truncated";
 
     const uint8_t *header = decoded_data;
     read_common_header(r, header);

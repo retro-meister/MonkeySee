@@ -14,11 +14,11 @@ const char *sim_init(Sim *sim, int game, const Stage *stage)
     static const int bonus_stages[] = {91, 92, 93, 94, 95, 134};
     for (size_t i = 0; i < sizeof bonus_stages / sizeof bonus_stages[0]; i++)
         if (stage->stage_id == bonus_stages[i]) sim->bonus = 1;
-    sim->groups = calloc(stage->group_count ? (size_t)stage->group_count : 1, sizeof *sim->groups);
-    if (!sim->groups) return "out of memory";
     for (int i = 0; i < stage->group_count; i++)
         for (int j = 0; j < stage->groups[i].banana_count; j++)
             if (stage->groups[i].bananas[j].type > 3) return "stage has an unknown banana type";
+    sim->groups = calloc(stage->group_count ? (size_t)stage->group_count : 1, sizeof *sim->groups);
+    if (!sim->groups) return "out of memory";
     return NULL;
 }
 

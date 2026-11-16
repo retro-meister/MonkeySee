@@ -61,7 +61,8 @@ static int gma_find(const Gma *gma, const char *name, int last, ModelBound *boun
     int found = 0;
     for (uint32_t i = 0; i < count; i++) {
         size_t at = names + be32(d + 12 + 8 * (size_t)i);
-        if (at + 4 >= n || !memchr(d + at, 0, n - at) || strcmp((const char *)d + at + 4, name) != 0) continue;
+        if (at + 4 >= n || !memchr(d + at + 4, 0, n - at - 4) || strcmp((const char *)d + at + 4, name) != 0)
+            continue;
         if (!gma_model(gma, (int)i, bound)) continue;
         found = 1;
         if (!last) break;
