@@ -11,6 +11,7 @@ add_executable(monkeysee
     src/replay.c
     src/iso.c
     src/lz.c
+    src/stage.c
 )
 
 if(MSVC)

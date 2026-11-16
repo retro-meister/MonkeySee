@@ -3,7 +3,9 @@
 #include <string.h>
 
 #include "card.h"
+#include "iso.h"
 #include "replay.h"
+#include "stage.h"
 
 enum { EXIT_OK = 0, EXIT_ERROR = 1, EXIT_USAGE = 2 };
 
@@ -14,7 +16,49 @@ static void usage(FILE *out)
             "\n"
             "commands:\n"
             "  list <card>    list the replays on a memory card image (.raw) or .gci\n"
-            "  dump <card>    print every decoded field of every replay (for debugging)\n");
+            "  dump <card>    print every decoded field of every replay (for debugging)\n"
+            "  stage <iso> <stage-id>    summarise a stage's data\n");
+}
+
+static int cmd_stage(const char *iso_path, const char *id_text)
+{
+    char *end;
+    long stage_id = strtol(id_text, &end, 10);
+    if (*id_text == '\0' || *end != '\0' || stage_id < 0 || stage_id > 999) {
+        fprintf(stderr, "monkeysee: invalid stage id %s\n", id_text);
+        return EXIT_USAGE;
+    }
+    Iso iso;
+    const char *err = iso_open(iso_path, &iso);
+    if (err) {
+        fprintf(stderr, "monkeysee: %s: %s\n", iso_path, err);
+        return EXIT_ERROR;
+    }
+    Stage stage;
+    err = stage_load(&iso, (int)stage_id, &stage);
+    iso_close(&iso);
+    if (err) {
+        fprintf(stderr, "monkeysee: stage %ld: %s\n", stage_id, err);
+        return EXIT_ERROR;
+    }
+
+    printf("stage %d (SMB%d)\n", stage.stage_id, stage.game);
+    printf("loop      %g..%g s\n", stage.loop_start_seconds, stage.loop_end_seconds);
+    printf("start     (%g, %g, %g) rot (%d, %d, %d)\n", stage.start_pos.x, stage.start_pos.y, stage.start_pos.z,
+           stage.start_rot.x, stage.start_rot.y, stage.start_rot.z);
+    if (stage.has_fallout) printf("fallout   y = %g\n", stage.fallout_y);
+    else printf("fallout   none\n");
+    printf("groups    %d\n\n", stage.group_count);
+    printf("  #  triangles  grid       animated  flags  conveyor\n");
+    for (int i = 0; i < stage.group_count; i++) {
+        const StageGroup *g = &stage.groups[i];
+        char grid[16];
+        snprintf(grid, sizeof grid, "%dx%d", g->grid.cells_x, g->grid.cells_z);
+        printf("%3d  %9d  %-9s  %-8s  %04x   (%g, %g, %g)\n", i, g->triangle_count, grid,
+               g->has_animation ? "yes" : "no", g->anim_flags, g->conveyor.x, g->conveyor.y, g->conveyor.z);
+    }
+    stage_free(&stage);
+    return EXIT_OK;
 }
 
 static uint8_t *read_file(const char *path, size_t *size)
@@ -141,6 +185,7 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "list") == 0 && argc == 3) return cmd_list(argv[2]);
     if (strcmp(argv[1], "dump") == 0 && argc == 3) return cmd_dump(argv[2]);
+    if (strcmp(argv[1], "stage") == 0 && argc == 4) return cmd_stage(argv[2], argv[3]);
 
     usage(stderr);
     return EXIT_USAGE;
