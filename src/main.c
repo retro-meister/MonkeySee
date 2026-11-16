@@ -137,8 +137,8 @@ static int cmd_dump(const char *path)
         for (int f = 0; f < r.frame_count; f++) {
             const ReplayFrame *fr = &r.frames[f];
             printf("%d %d,%d,%d %d,%d,%d %d,%d,%d %d %08x %d %d %04x\n", f, fr->dpos[0], fr->dpos[1], fr->dpos[2],
-                   fr->rot[0], fr->rot[1], fr->rot[2], fr->normal[0], fr->normal[1], fr->normal[2], fr->unk130,
-                   fr->ball_flags, fr->tilt_x, fr->tilt_z, fr->tilt_z_mask);
+                   fr->rot[0], fr->rot[1], fr->rot[2], fr->contact_normal[0], fr->contact_normal[1],
+                   fr->contact_normal[2], fr->hardest_speed, fr->ball_flags, fr->tilt_x, fr->tilt_z, fr->tilt_z_mask);
         }
         replay_free(&r);
     }
@@ -223,28 +223,12 @@ static int select_replay(const Replay *replays, int count, const char *selector)
     return -1;
 }
 
-static int cmd_verify(const char *iso_path, const char *card_path, const char *selector)
+static int verify_one(const char *iso_path, const Replay *r)
 {
-    Replay *replays;
-    int count = load_replays(card_path, &replays);
-    if (count < 0) return EXIT_ERROR;
-    int index = select_replay(replays, count, selector);
-    if (index < 0) {
-        free_replays(replays, count);
-        return EXIT_USAGE;
-    }
-    const Replay *r = &replays[index];
-    if (r->game != GAME_SMB1) {
-        fprintf(stderr, "monkeysee: only SMB1 replays can be verified so far\n");
-        free_replays(replays, count);
-        return EXIT_ERROR;
-    }
-
     Iso iso;
     const char *err = iso_open(iso_path, &iso);
     if (err) {
         fprintf(stderr, "monkeysee: %s: %s\n", iso_path, err);
-        free_replays(replays, count);
         return EXIT_ERROR;
     }
     static MathUtil mu;
@@ -254,35 +238,48 @@ static int cmd_verify(const char *iso_path, const char *card_path, const char *s
     iso_close(&iso);
     if (err) {
         fprintf(stderr, "monkeysee: %s: %s\n", iso_path, err);
-        free_replays(replays, count);
         return EXIT_ERROR;
     }
+
+    int code = EXIT_ERROR;
     Sim sim;
     err = sim_init(&sim, &mu, &stage);
     if (err) {
         fprintf(stderr, "monkeysee: %s\n", err);
-        stage_free(&stage);
-        free_replays(replays, count);
-        return EXIT_ERROR;
+    } else {
+        Mismatch m;
+        int verified = verify_replay(&sim, r, &m);
+        printf("%s: %d/%d frames verified\n", r->label, verified, r->frame_count);
+        code = EXIT_OK;
+        if (verified < r->frame_count) {
+            const ReplayFrame *f = &r->frames[m.frame];
+            printf("frame %d differs:\n", m.frame);
+            printf("  position delta  sim %d %d %d  replay %d %d %d\n", m.sim_delta[0], m.sim_delta[1],
+                   m.sim_delta[2], f->dpos[0], f->dpos[1], f->dpos[2]);
+            printf("  rotation        sim %d %d %d  replay %d %d %d\n", m.sim_rot[0], m.sim_rot[1], m.sim_rot[2],
+                   f->rot[0], f->rot[1], f->rot[2]);
+            printf("  contact normal  sim %d %d %d  replay %d %d %d\n", m.sim_contact_normal[0],
+                   m.sim_contact_normal[1], m.sim_contact_normal[2], f->contact_normal[0], f->contact_normal[1],
+                   f->contact_normal[2]);
+            printf("  hardest speed   sim %d  replay %d\n", m.sim_hardest_speed, f->hardest_speed);
+            printf("  ball flags      sim %08x  replay %08x\n", m.sim_flags, f->ball_flags);
+            code = EXIT_DESYNC;
+        }
     }
-
-    Mismatch m;
-    int verified = verify_replay(&sim, r, &m);
-    printf("%s: %d/%d frames verified\n", r->label, verified, r->frame_count);
-    if (verified < r->frame_count) {
-        const ReplayFrame *f = &r->frames[m.frame];
-        printf("frame %d differs:\n", m.frame);
-        printf("  position delta  sim %d %d %d  replay %d %d %d\n", m.sim_delta[0], m.sim_delta[1], m.sim_delta[2],
-               f->dpos[0], f->dpos[1], f->dpos[2]);
-        printf("  rotation        sim %d %d %d  replay %d %d %d\n", m.sim_rot[0], m.sim_rot[1], m.sim_rot[2], f->rot[0],
-               f->rot[1], f->rot[2]);
-        printf("  ball flags      sim %08x  replay %08x\n", m.sim_flags, f->ball_flags);
-    }
-    int desync = verified < r->frame_count;
     sim_free(&sim);
     stage_free(&stage);
+    return code;
+}
+
+static int cmd_verify(const char *iso_path, const char *card_path, const char *selector)
+{
+    Replay *replays;
+    int count = load_replays(card_path, &replays);
+    if (count < 0) return EXIT_ERROR;
+    int index = select_replay(replays, count, selector);
+    int code = index < 0 ? EXIT_USAGE : verify_one(iso_path, &replays[index]);
     free_replays(replays, count);
-    return desync ? EXIT_DESYNC : EXIT_OK;
+    return code;
 }
 
 int main(int argc, char **argv)

@@ -8,6 +8,8 @@ typedef struct {
     int frame;
     int16_t sim_delta[3];
     int16_t sim_rot[3];
+    int8_t sim_contact_normal[3];
+    int8_t sim_hardest_speed;
     uint32_t sim_flags;
 } Mismatch;
 

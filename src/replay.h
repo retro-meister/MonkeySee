@@ -19,8 +19,8 @@
 typedef struct {
     int16_t dpos[3];
     int16_t rot[3];
-    int8_t normal[3];
-    int8_t unk130;
+    int8_t contact_normal[3];
+    int8_t hardest_speed;
     uint32_t ball_flags;
     int16_t tilt_x;
     int16_t tilt_z;

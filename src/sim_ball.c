@@ -1,36 +1,24 @@
 #include <float.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "sim.h"
 
 #define BALL_GRAVITY 0.009799992f
-#define READY_FRAMES 23
 
-const char *sim_init(Sim *sim, const MathUtil *mu, const Stage *stage)
+PhysBall physball_from_ball(const Ball *b)
 {
-    memset(sim, 0, sizeof *sim);
-    sim->mu = mu;
-    sim->stage = stage;
-    sim->game = stage->game;
-    sim->groups = calloc(stage->group_count ? (size_t)stage->group_count : 1, sizeof *sim->groups);
-    if (!sim->groups) return "out of memory";
-    for (int i = 0; i < stage->group_count; i++) {
-        Vec conveyor = stage->groups[i].conveyor;
-        sim->groups[i].transform = mtx_identity();
-        sim->groups[i].prev_transform = mtx_identity();
-        mtx_translate(&sim->groups[i].prev_transform, (Vec){-conveyor.x, -conveyor.y, -conveyor.z});
-    }
-    return NULL;
+    PhysBall pb;
+    memset(&pb, 0, sizeof pb);
+    pb.pos = b->pos;
+    pb.prev_pos = b->prev_pos;
+    pb.vel = b->vel;
+    pb.radius = b->radius;
+    pb.gravity = b->gravity;
+    pb.restitution = b->restitution;
+    return pb;
 }
 
-void sim_free(Sim *sim)
-{
-    free(sim->groups);
-    sim->groups = NULL;
-}
-
-static void ball_ready(Sim *sim)
+void ball_ready(Sim *sim)
 {
     const MathUtil *mu = sim->mu;
     const Stage *stage = sim->stage;
@@ -43,7 +31,7 @@ static void ball_ready(Sim *sim)
     b->pos.y = (float)((double)stage->start_pos.y + 0.5 * (24.0 * (24.0 * (double)b->gravity)));
     b->pos.z = stage->start_pos.z;
     b->prev_pos = b->pos;
-    float frames = (float)READY_FRAMES;
+    float frames = (float)SIM_READY_FRAMES;
     float fall = (stage->start_pos.y - b->pos.y) / frames;
     b->vel.y = (float)(0.5 * (double)(b->gravity * frames) + (double)fall);
     b->rot_x = 0x2000;
@@ -96,13 +84,7 @@ static void linear_kinematics(Sim *sim, PhysBall *pb, int16_t tilt_x, int16_t ti
     b->pos.y += b->vel.y;
     b->pos.z += b->vel.z;
 
-    memset(pb, 0, sizeof *pb);
-    pb->pos = b->pos;
-    pb->prev_pos = b->prev_pos;
-    pb->vel = b->vel;
-    pb->radius = b->radius;
-    pb->gravity = b->gravity;
-    pb->restitution = b->restitution;
+    *pb = physball_from_ball(b);
     pb->friction = 0.01f;
     collide_ball_with_stage(sim, pb);
     if (pb->flags & BALL_FLAG_COLLIDED) b->flags |= BALL_FLAG_COLLIDED;
@@ -223,7 +205,7 @@ static void spin_update(Sim *sim)
     else b->ape_spin = (Quat){0.0f, 0.0f, 0.0f, 1.0f};
 }
 
-void sim_ball_step(Sim *sim, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw)
+void ball_step(Sim *sim, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw)
 {
     Ball *b = &sim->ball;
     PhysBall pb;
@@ -236,32 +218,4 @@ void sim_ball_step(Sim *sim, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw)
     ape_transform(sim, &pb);
     b->frames++;
     spin_update(sim);
-}
-
-void sim_ready(Sim *sim)
-{
-    ball_ready(sim);
-    ape_init(sim, sim->stage->start_rot.y);
-    sim->frame = 0;
-    for (int i = 0; i < READY_FRAMES; i++) {
-        sim_ball_step(sim, 0, 0, 0);
-        ball_update_facing(sim);
-        ape_step(sim);
-    }
-}
-
-void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z)
-{
-    Ball *b = &sim->ball;
-    sim_ball_step(sim, tilt_x, tilt_z, sim->camera.yaw);
-    ball_update_facing(sim);
-    sim->recorded = *b;
-    int fell_before = (b->flags & BALL_FLAG_FALLOUT) != 0;
-    if (!fell_before && ball_fell_out(sim, b)) b->flags |= BALL_FLAG_FALLOUT;
-    ball_update_facing(sim);
-    if (sim->frame == 0) camera_init(sim, sim->stage->start_rot.y);
-    else if (fell_before) camera_fallout(sim);
-    else camera_level(sim);
-    ape_step(sim);
-    sim->frame++;
 }

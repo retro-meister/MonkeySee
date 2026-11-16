@@ -3,9 +3,12 @@
 
 #include <stdint.h>
 
+#include "game.h"
 #include "mathutil.h"
 #include "stage.h"
 #include "vec.h"
+
+#define SIM_READY_FRAMES 23
 
 enum {
     BALL_FLAG_COLLIDED = 1 << 0,
@@ -87,7 +90,6 @@ typedef struct {
 typedef struct {
     const MathUtil *mu;
     const Stage *stage;
-    int game;
     GroupState *groups;
     Ball ball;
     Ball recorded;
@@ -100,7 +102,10 @@ const char *sim_init(Sim *sim, const MathUtil *mu, const Stage *stage);
 void sim_free(Sim *sim);
 void sim_ready(Sim *sim);
 void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z);
-void sim_ball_step(Sim *sim, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw);
+
+void ball_ready(Sim *sim);
+void ball_step(Sim *sim, int16_t tilt_x, int16_t tilt_z, int16_t camera_yaw);
+PhysBall physball_from_ball(const Ball *b);
 
 void collide_ball_with_stage(const Sim *sim, PhysBall *b);
 void collide_ball_with_plane(const Sim *sim, PhysBall *b, const ColiPlane *plane);

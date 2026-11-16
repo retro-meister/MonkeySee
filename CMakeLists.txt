@@ -12,6 +12,7 @@ add_executable(monkeysee
     src/iso.c
     src/stage.c
     src/mathutil.c
+    src/sim.c
     src/sim_ball.c
     src/sim_collide.c
     src/sim_camera.c

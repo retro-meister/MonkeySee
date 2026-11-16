@@ -44,8 +44,8 @@
 
 #define PLANE_DPOS 0
 #define PLANE_ROT 6
-#define PLANE_NORMAL 12
-#define PLANE_UNK130 15
+#define PLANE_CONTACT_NORMAL 12
+#define PLANE_HARDEST_SPEED 15
 #define PLANE_BALL_FLAGS 16
 #define PLANE_TILT_X 20
 #define PLANE_TILT_Z 22
@@ -154,9 +154,9 @@ static void read_frames(Replay *r, const uint8_t *planes, size_t stride)
         for (int k = 0; k < 3; k++) {
             frame->dpos[k] = plane_s16(planes, stride, PLANE_DPOS + 2 * k, f);
             frame->rot[k] = plane_s16(planes, stride, PLANE_ROT + 2 * k, f);
-            frame->normal[k] = (int8_t)plane_u8(planes, stride, PLANE_NORMAL + k, f);
+            frame->contact_normal[k] = (int8_t)plane_u8(planes, stride, PLANE_CONTACT_NORMAL + k, f);
         }
-        frame->unk130 = (int8_t)plane_u8(planes, stride, PLANE_UNK130, f);
+        frame->hardest_speed = (int8_t)plane_u8(planes, stride, PLANE_HARDEST_SPEED, f);
         frame->ball_flags = plane_u32(planes, stride, PLANE_BALL_FLAGS, f);
         frame->tilt_x = plane_s16(planes, stride, PLANE_TILT_X, f);
         frame->tilt_z = plane_s16(planes, stride, PLANE_TILT_Z, f);

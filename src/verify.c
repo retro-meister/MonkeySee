@@ -2,24 +2,29 @@
 
 #define VERIFY_FLAGS (BALL_FLAG_COLLIDED | BALL_FLAG_FALLOUT)
 
-static float encode_scale(const Replay *r, const ReplayFrame *f)
-{
-    if (r->game == GAME_SMB1) return 16383.5f;
-    return f->ball_flags & 0x10000 ? 127.99609375f : 10922.3330078125f;
-}
+#define POSITION_SCALE 16383.5f
+#define POSITION_STEP 0.00006103702f
 
-static float decode_step(const Replay *r, const ReplayFrame *f)
+static int16_t encode_delta(float pos, float recon)
 {
-    if (r->game == GAME_SMB1) return 0.00006103702f;
-    return f->ball_flags & 0x10000 ? 0.007812738418579102f : 9.155552834272385e-05f;
-}
-
-static int16_t encode_delta(float scale, float pos, float recon)
-{
-    int32_t d = fctiw(scale * (pos - recon), ROUND_TOWARD_ZERO);
+    int32_t d = fctiw(POSITION_SCALE * (pos - recon), ROUND_TOWARD_ZERO);
     if (d < -32767) d = -32767;
     if (d > 32767) d = 32767;
     return (int16_t)d;
+}
+
+static int8_t encode_normal(float n)
+{
+    int32_t v = fctiw(127.0f * n, ROUND_TOWARD_ZERO) & 0xFF;
+    return (int8_t)(v > 127 ? v - 256 : v);
+}
+
+static int8_t encode_hardest_speed(float speed)
+{
+    int32_t v = fctiw(speed * 127.0f, ROUND_TOWARD_ZERO);
+    if (v < -127) v = -127;
+    if (v > 127) v = 127;
+    return (int8_t)v;
 }
 
 int verify_replay(Sim *sim, const Replay *r, Mismatch *mismatch)
@@ -30,25 +35,28 @@ int verify_replay(Sim *sim, const Replay *r, Mismatch *mismatch)
         const ReplayFrame *f = &r->frames[i];
         sim_step(sim, f->tilt_x, f->tilt_z);
         const Ball *b = &sim->recorded;
-        float scale = encode_scale(r, f);
         float pos[3] = {b->pos.x, b->pos.y, b->pos.z};
+        float normal[3] = {b->contact_normal.x, b->contact_normal.y, b->contact_normal.z};
         int16_t delta[3], rot[3] = {b->rot_x, b->rot_y, b->rot_z};
-        int same = (b->flags & VERIFY_FLAGS) == (f->ball_flags & VERIFY_FLAGS);
+        int8_t contact[3], hardest = encode_hardest_speed(b->hardest_speed);
+        int same = (b->flags & VERIFY_FLAGS) == (f->ball_flags & VERIFY_FLAGS) && hardest == f->hardest_speed;
         for (int k = 0; k < 3; k++) {
-            delta[k] = encode_delta(scale, pos[k], recon[k]);
-            same &= delta[k] == f->dpos[k] && rot[k] == f->rot[k];
+            delta[k] = encode_delta(pos[k], recon[k]);
+            contact[k] = encode_normal(normal[k]);
+            same &= delta[k] == f->dpos[k] && rot[k] == f->rot[k] && contact[k] == f->contact_normal[k];
         }
         if (!same) {
             mismatch->frame = i;
             for (int k = 0; k < 3; k++) {
                 mismatch->sim_delta[k] = delta[k];
                 mismatch->sim_rot[k] = rot[k];
+                mismatch->sim_contact_normal[k] = contact[k];
             }
+            mismatch->sim_hardest_speed = hardest;
             mismatch->sim_flags = b->flags;
             return i;
         }
-        float step = decode_step(r, f);
-        for (int k = 0; k < 3; k++) recon[k] = recon[k] + step * (float)f->dpos[k];
+        for (int k = 0; k < 3; k++) recon[k] = recon[k] + POSITION_STEP * (float)f->dpos[k];
     }
     return r->frame_count;
 }

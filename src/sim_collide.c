@@ -1,5 +1,4 @@
 #include <float.h>
-#include <string.h>
 
 #include "sim.h"
 
@@ -254,12 +253,12 @@ static void collide_circle(const Sim *sim, PhysBall *b, Vec pos, float radius, S
         collide_ball_with_plane(sim, b, &plane);
         return;
     }
-    if (sq >= reach * reach || sq <= FLT_EPSILON) return;
+    if (!(sq < reach * reach && sq > FLT_EPSILON)) return;
     float k = radius * mu_rsqrt(sim->mu, sq);
     Vec rim = {p.x * k, 0.0f, p.z * k};
     Vec v = {p.x - rim.x, p.y - rim.y, p.z - rim.z};
     sq = vec_sq_len(v);
-    if (sq <= FLT_EPSILON) return;
+    if (!(sq > FLT_EPSILON)) return;
     k = mu_rsqrt(sim->mu, sq);
     Vec n = {v.x * k, v.y * k, v.z * k};
     plane.point = mtx_tf_point(&m, rim);
@@ -506,14 +505,7 @@ int ball_fell_out(const Sim *sim, const Ball *ball)
 {
     const Stage *stage = sim->stage;
     if (stage->has_fallout && ball->pos.y < stage->fallout_y) return 1;
-    PhysBall pb;
-    memset(&pb, 0, sizeof pb);
-    pb.pos = ball->pos;
-    pb.prev_pos = ball->prev_pos;
-    pb.vel = ball->vel;
-    pb.radius = ball->radius;
-    pb.gravity = ball->gravity;
-    pb.restitution = ball->restitution;
+    PhysBall pb = physball_from_ball(ball);
     for (int id = 0; id < stage->group_count; id++) {
         const StageGroup *g = &stage->groups[id];
         if (id != pb.group) move_ball_to_group(sim, &pb, id);
