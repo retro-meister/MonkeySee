@@ -414,6 +414,8 @@ static int read_group(Reader *r, int game, const Stage *stage, uint32_t base, St
     if (!read_placements(r, base + GROUP_CONES, &g->cone_count, &g->cones)) return 0;
     if (!read_spheres(r, base + GROUP_SPHERES, g)) return 0;
     if (!read_cylinders(r, base + GROUP_CYLINDERS, g)) return 0;
+    g->has_shape_lists = read_u32(r, base + (smb2 ? SMB2_GROUP_GOALS : SMB1_GROUP_GOALS) + 4) || read_u32(r, base + GROUP_CONES + 4) ||
+                         read_u32(r, base + GROUP_SPHERES + 4) || read_u32(r, base + GROUP_CYLINDERS + 4);
 
     if (!read_fallout_volumes(r, base + (smb2 ? SMB2_GROUP_FALLOUT_VOLUMES : SMB1_GROUP_FALLOUT_VOLUMES), g)) return 0;
     if (!smb2) {
@@ -500,10 +502,10 @@ const char *stage_load(Iso *iso, int stage_id, Stage *stage)
     free(data);
     int objects = 0, goals = 0;
     for (int i = 0; !err && i < stage->group_count; i++) {
-        objects += stage->groups[i].bumper_count + stage->groups[i].jamabar_count;
+        objects += stage->groups[i].bumper_count + stage->groups[i].jamabar_count + stage->groups[i].button_count;
         goals += stage->groups[i].goal_count;
     }
-    if (!err && game == GAME_SMB1 && objects) err = stage_load_models(iso, stage);
+    if (!err && objects) err = stage_load_models(iso, stage);
     if (!err && goals) err = stage_load_goal_models(iso, stage);
     if (err) stage_free(stage);
     return err;

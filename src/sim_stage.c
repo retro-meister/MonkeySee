@@ -69,7 +69,61 @@ void stage_reset(Sim *sim)
         mtx_translate(&s->prev_transform, (Vec){-g->conveyor.x, -g->conveyor.y, -g->conveyor.z});
         s->anim_frame = 0;
         s->playback_state = g->initial_playback_state;
+        s->seesaw_angle = 0.0f;
+        s->seesaw_prev_angle = 0.0f;
+        s->seesaw_velocity = 0.0f;
+        if (sim->game != GAME_SMB2 || !(g->anim_flags & 2)) continue;
+        s->seesaw_transform = mtx_translation(g->origin);
+        mtx_rotate_z(&s->seesaw_transform, g->rot.z);
+        mtx_rotate_y(&s->seesaw_transform, g->rot.y);
+        mtx_rotate_x(&s->seesaw_transform, g->rot.x);
+        s->seesaw_inverse = mtx_identity();
+        mtx_rotate_x(&s->seesaw_inverse, wrap_s16(-g->rot.x));
+        mtx_rotate_y(&s->seesaw_inverse, wrap_s16(-g->rot.y));
+        mtx_rotate_z(&s->seesaw_inverse, wrap_s16(-g->rot.z));
+        mtx_translate(&s->seesaw_inverse, (Vec){-g->origin.x, -g->origin.y, -g->origin.z});
     }
+}
+
+static Mtx seesaw_mtx(const StageGroup *g, const GroupState *s, const Mtx *anim, float angle)
+{
+    Mtx m = g->has_animation ? *anim : mtx_identity();
+    m = mtx_mult(&m, &s->seesaw_transform);
+    mtx_rotate_z(&m, wrap_s16(fctiw(angle, ROUND_TOWARD_ZERO)));
+    return mtx_mult(&m, &s->seesaw_inverse);
+}
+
+static void seesaw_tick(Sim *sim)
+{
+    for (int i = 0; i < sim->stage->group_count; i++) {
+        const StageGroup *g = &sim->stage->groups[i];
+        GroupState *s = &sim->groups[i];
+        if (!(g->anim_flags & 2)) continue;
+        float spring = -2.0f * g->seesaw_spring;
+        s->seesaw_velocity += spring * mu_sin(wrap_s16(fctiw(s->seesaw_angle, ROUND_TOWARD_ZERO)));
+        s->seesaw_velocity *= 1.0f - 0.02f * g->seesaw_friction;
+        s->seesaw_angle += s->seesaw_velocity;
+        s->transform = seesaw_mtx(g, s, &s->transform, s->seesaw_angle);
+        s->prev_transform = seesaw_mtx(g, s, &s->prev_transform, s->seesaw_prev_angle);
+        s->seesaw_prev_angle = s->seesaw_angle;
+    }
+}
+
+void seesaw_impulse(Sim *sim, int group, Vec point, Vec force)
+{
+    const StageGroup *g = &sim->stage->groups[group];
+    GroupState *s = &sim->groups[group];
+    point = mtx_tf_point(&s->seesaw_inverse, point);
+    force = mtx_tf_vec(&s->seesaw_inverse, force);
+    float radius = mu_sqrt(sim->game, sum_sq2(point.x, point.y));
+    float inv = 1.0f / radius, x = point.x * inv, y = point.y * inv;
+    float project = -(x * force.x + y * force.y);
+    force.x += project * x;
+    force.y += project * y;
+    float tangent = mu_sqrt(sim->game, sum_sq2(force.x, force.y));
+    if (-y * force.x + x * force.y < 0.0f) tangent = -tangent;
+    float sensitivity = 40.0f * g->seesaw_sensitivity;
+    s->seesaw_velocity += sensitivity * (radius * tangent);
 }
 
 static float group_seconds(const StageGroup *g, GroupState *s, int timer, int ready)
@@ -131,6 +185,7 @@ static void animate(Sim *sim, int timer, int ready)
         s->transform = group_mtx(g, s->pos, s->rot);
         s->prev_transform = group_mtx(g, s->prev_pos, s->prev_rot);
     }
+    if (sim->game == GAME_SMB2) seesaw_tick(sim);
 }
 
 void stage_animate(Sim *sim, int timer)

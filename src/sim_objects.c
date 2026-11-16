@@ -7,21 +7,12 @@ static const float banana_radius[4] = {0.5f, 0.75f, 0.5f, 0.75f};
 
 static Stobj *add_stobj(Sim *sim, int type, int group)
 {
-    if (sim->stobj_count >= SIM_MAX_STOBJS) return NULL;
+    if (sim->stobj_count >= (sim->game == GAME_SMB1 ? SMB1_MAX_STOBJS : SIM_MAX_STOBJS)) return NULL;
     Stobj *o = &sim->stobjs[sim->stobj_count++];
     *o = (Stobj){0};
     o->type = type;
     o->group = group;
     return o;
-}
-
-static Mtx goal_mtx(Vec pos, S16Vec rot)
-{
-    Mtx m = mtx_translation(pos);
-    mtx_rotate_z(&m, rot.z);
-    mtx_rotate_y(&m, rot.y);
-    mtx_rotate_x(&m, rot.x);
-    return m;
 }
 
 static Mtx tape_mtx(const Stobj *o)
@@ -52,7 +43,7 @@ static Vec stobj_position(const Stobj *o)
 static void tape_reset(Sim *sim, Stobj *o, GoalTape *t)
 {
     t->broken = 0;
-    Mtx m = goal_mtx(o->pos, o->rot);
+    Mtx m = object_mtx(o->pos, o->rot);
     Vec hit;
     t->floor_y = 0.002f;
     if (raycast_stage_down(sim, mtx_tf_point(&m, o->origin), &hit, 0)) {
@@ -101,6 +92,20 @@ void objects_reset(Sim *sim)
             o->radius = o->model_radius * p->scale.x;
             o->origin = stage->jamabar_model.center;
         }
+    for (int i = 0; i < stage->group_count; i++)
+        for (int j = 0; j < stage->groups[i].button_count; j++) {
+            const StageButton *p = &stage->groups[i].buttons[j];
+            Stobj *o = add_stobj(sim, STOBJ_BUTTON, i);
+            if (!o) continue;
+            o->spawn_pos = p->pos;
+            o->pos = p->pos;
+            o->rot = p->rot;
+            o->button_playback = p->playback_state;
+            o->button_target = p->anim_group_id;
+            o->model_radius = stage->button_models[p->playback_state].radius;
+            o->radius = o->model_radius;
+            o->origin = stage->button_models[p->playback_state].center;
+        }
     int goals = 0;
     for (int i = 0; i < stage->group_count; i++)
         for (int j = 0; j < stage->groups[i].goal_count && goals < SIM_MAX_GOALS; j++, goals++) {
@@ -120,7 +125,7 @@ void objects_reset(Sim *sim)
             const StageGoal *g = &stage->groups[i].goals[j];
             Stobj *o = add_stobj(sim, STOBJ_GOAL_BAG, i);
             if (!o) continue;
-            Mtx m = goal_mtx(g->pos, g->rot);
+            Mtx m = object_mtx(g->pos, g->rot);
             o->pos = mtx_tf_point(&m, (Vec){0.0f, 2.8f, 0.0f});
             o->spawn_pos = g->pos;
             o->rot = g->rot;
@@ -131,6 +136,16 @@ void objects_reset(Sim *sim)
             o->tape = goals;
             o->local_pos = (Vec){0.0f, -1.0f, 0.1f};
             vec_normalize_len(sim->game, &o->local_pos);
+        }
+    for (int i = 0; i < stage->group_count; i++)
+        for (int j = 0; j < stage->groups[i].wormhole_count; j++) {
+            const StageWormhole *w = &stage->groups[i].wormholes[j];
+            if (!(w->flags & 1)) continue;
+            Stobj *o = add_stobj(sim, STOBJ_RETURN_GATE, i);
+            if (!o) continue;
+            o->pos = w->pos;
+            o->rot = w->rot;
+            o->radius = 2.0f;
         }
     for (int i = 0; i < sim->stobj_count; i++) {
         Stobj *o = &sim->stobjs[i];
@@ -294,7 +309,7 @@ static void bag_update(Sim *sim, Stobj *o)
         o->local_vel.y = (float)((double)o->local_vel.y * 0.98);
         o->local_vel.z = (float)((double)o->local_vel.z * 0.98);
     }
-    Mtx m = goal_mtx(o->spawn_pos, o->goal_rot);
+    Mtx m = object_mtx(o->spawn_pos, o->goal_rot);
     Vec hinge = mtx_tf_point(&m, (Vec){0.0f, 3.549999952316284f, 0.0f});
     Vec axis = mtx_tf_vec(&m, (Vec){1.0f, 0.0f, 0.0f});
     float r = o->radius;
@@ -330,11 +345,77 @@ static void bag_update(Sim *sim, Stobj *o)
     o->rot.z = mu_atan2(down.x, mu_sqrt(game, sum_sq2(down.z, down.y)));
 }
 
+static int groups_in_state(const Sim *sim, int target, int playback)
+{
+    for (int i = 0; i < sim->stage->group_count; i++)
+        if (sim->stage->groups[i].anim_group_id == target && (int)(sim->groups[i].playback_state & 7) != playback) return 0;
+    return 1;
+}
+
+static void set_groups_state(Sim *sim, int target, int playback)
+{
+    for (int i = 0; i < sim->stage->group_count; i++) {
+        const StageGroup *g = &sim->stage->groups[i];
+        GroupState *s = &sim->groups[i];
+        if (g->anim_group_id != target) continue;
+        if ((g->anim_flags & 1) && (s->playback_state & 7) == 1 && (playback == 0 || playback == 3))
+            s->anim_frame = fctiw(60.0f * g->loop_start_seconds, ROUND_TOWARD_ZERO);
+        s->playback_state = (s->playback_state & ~7u) | (uint32_t)playback;
+        if (playback == 1) s->prev_transform = s->transform;
+    }
+}
+
+static void button_update(Sim *sim, Stobj *o)
+{
+    uint32_t mode = o->button_mode & 0xFF;
+    float y = o->local_pos.y, vy = o->local_vel.y;
+    if (mode < 2) {
+        if (mode == 0) o->button_mode = 1;
+        vy = vy + -y * 0.1f;
+        vy = vy * 0.95f;
+        y = y + vy;
+        if (y < -0.1f) {
+            y = -0.1f;
+            if (vy < 0.0f) vy = vy * -0.8f;
+        } else if (y > 0.1f) {
+            y = 0.1f;
+            if (vy > 0.0f) vy = vy * -0.8f;
+        }
+        if (groups_in_state(sim, o->button_target, o->button_playback) || ((o->button_mode & 0x200) && y < -0.025f))
+            o->button_mode = (o->button_mode & ~0xFFu) | 2;
+    } else if (mode < 4) {
+        if (mode == 2) {
+            o->button_mode = (o->button_mode & ~0xFFu) | 3;
+            if (!(o->button_mode & 0x100)) {
+                o->button_mode |= 0x100;
+                set_groups_state(sim, o->button_target, o->button_playback);
+            }
+        }
+        if (!groups_in_state(sim, o->button_target, o->button_playback)) o->button_mode &= ~0xFFu;
+        vy = vy + (-0.1f - y) * 0.1f;
+        vy = vy * 0.9f;
+        y = y + vy;
+        if (y < -0.1f) {
+            y = -0.1f;
+            if (vy < 0.0f) vy = vy * -0.8f;
+        } else if (y > 0.0f) {
+            y = 0.0f;
+            if (vy > 0.0f) vy = vy * -0.8f;
+        }
+    }
+    o->local_pos.y = y;
+    o->local_vel.y = vy;
+    Mtx m = object_mtx((Vec){0.0f, 0.0f, 0.0f}, o->rot);
+    Vec d = mtx_tf_vec(&m, (Vec){0.0f, y, 0.0f});
+    o->pos = (Vec){o->spawn_pos.x + d.x, o->spawn_pos.y + d.y, o->spawn_pos.z + d.z};
+}
+
 void objects_update(Sim *sim)
 {
     for (int i = 0; i < sim->stobj_count; i++) {
         Stobj *o = &sim->stobjs[i];
         if (o->type == STOBJ_JAMABAR) jamabar_update(sim, o);
+        else if (o->type == STOBJ_BUTTON) button_update(sim, o);
         else if (o->type == STOBJ_GOAL_TAPE) tape_update(sim, o);
         else if (o->type == STOBJ_GOAL_BAG) bag_update(sim, o);
         o->prev_position = o->position;
@@ -392,6 +473,38 @@ static void collide_bumper(Sim *sim, PhysBall *pb, const Stobj *o)
     pb->pos.y = o->position.y + d.y * reach;
     pb->pos.z = o->position.z + d.z * reach;
     sim->ball.flags |= BALL_FLAG_5;
+}
+
+static void collide_button(Sim *sim, PhysBall *pb, Stobj *o)
+{
+    PhysBall copy = *pb;
+    copy.hardest_speed = 0.0f;
+    float height = 0.3f;
+    StageCylinder c = {o->position, mu_sqrt(sim->game, o->model_radius * o->model_radius - height * height), height, o->rot};
+    collide_ball_with_cylinder(sim, &copy, &c);
+    if (copy.hardest_speed == 0.0f) return;
+    Mtx m = object_mtx((Vec){0.0f, 0.0f, 0.0f}, o->rot);
+    Vec normal = mtx_tf_vec(&m, copy.hardest_plane.normal);
+    o->local_vel.y = (copy.hardest_speed * normal.y) * 0.5f;
+    o->button_mode |= 0x200;
+    if (fabsf(pb->hardest_speed) < fabsf(copy.hardest_speed)) *pb = copy;
+}
+
+static void collide_return_gate(PhysBall *pb, const Stobj *o)
+{
+    Mtx m = object_mtx((Vec){0.0f, 0.0f, 0.0f}, o->rot);
+    Vec n = mtx_tf_vec(&m, (Vec){0.0f, 0.0f, -1.0f});
+    Vec d = {pb->pos.x - o->pos.x, pb->pos.y - o->pos.y, pb->pos.z - o->pos.z};
+    float distance = vec_dot(n, d);
+    if (fabsf(distance) <= pb->radius) {
+        float force = (distance > 0.0f ? 0.006f : -0.006f) - distance * (0.006f / pb->radius);
+        n = (Vec){n.x * force, n.y * force, n.z * force};
+    } else {
+        n = (Vec){0.0f, 0.0f, 0.0f};
+    }
+    pb->vel.x += n.x;
+    pb->vel.y += n.y;
+    pb->vel.z += n.z;
 }
 
 static void collide_tape(Sim *sim, PhysBall *pb, const Stobj *o)
@@ -498,6 +611,8 @@ void objects_collide(Sim *sim)
         if (!moving_spheres_touch(pb.prev_pos, pb.pos, o->prev_position, o->position, pb.radius, o->radius)) continue;
         if (o->type == STOBJ_BUMPER) collide_bumper(sim, &pb, o);
         else if (o->type == STOBJ_JAMABAR) collide_ball_with_jamabar(sim, &pb, o);
+        else if (o->type == STOBJ_BUTTON) collide_button(sim, &pb, o);
+        else if (o->type == STOBJ_RETURN_GATE) collide_return_gate(&pb, o);
         else if (o->type == STOBJ_GOAL_TAPE) collide_tape(sim, &pb, o);
         else collide_bag(sim, &pb, o);
     }
@@ -511,6 +626,143 @@ void objects_collide(Sim *sim)
     if (pb.flags & BALL_FLAG_COLLIDED) ball->flags |= BALL_FLAG_COLLIDED;
     ball->pos = pb.pos;
     ball->vel = pb.vel;
+}
+
+static Vec sdk_cross(Vec a, Vec b)
+{
+    return (Vec){fmsubs(a.y, b.z, b.y * a.z), -fmsubs(a.x, b.z, b.x * a.z), -fmsubs(a.y, b.x, b.y * a.x)};
+}
+
+static Mtx look_at(Vec eye, Vec up, Vec target)
+{
+    Vec z = {eye.x - target.x, eye.y - target.y, eye.z - target.z};
+    vec_normalize_sdk(&z);
+    Vec x = sdk_cross(up, z);
+    vec_normalize_sdk(&x);
+    Vec y = sdk_cross(z, x);
+    Vec r[3] = {x, y, z};
+    Mtx m;
+    for (int i = 0; i < 3; i++) {
+        m.m[i][0] = r[i].x;
+        m.m[i][1] = r[i].y;
+        m.m[i][2] = r[i].z;
+        m.m[i][3] = -((eye.x * r[i].x + eye.y * r[i].y) + eye.z * r[i].z);
+    }
+    return m;
+}
+
+static Mtx rigid_inverse(const Mtx *m)
+{
+    Mtx r;
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) r.m[i][j] = m->m[j][i];
+        r.m[i][3] = -fmadds(m->m[2][3], m->m[2][i], fmadds(m->m[1][3], m->m[1][i], m->m[0][3] * m->m[0][i]));
+    }
+    return r;
+}
+
+static Mtx wormhole_view(const Sim *sim, int group, const StageWormhole *w, int destination)
+{
+    Mtx m = sim->groups[group].transform;
+    mtx_translate(&m, w->pos);
+    mtx_rotate_z(&m, w->rot.z);
+    mtx_rotate_y(&m, w->rot.y);
+    mtx_rotate_x(&m, w->rot.x);
+    mtx_translate(&m, (Vec){0.0f, 2.2f, 0.0f});
+    Vec eye = {m.m[0][3], m.m[1][3], m.m[2][3]};
+    Vec up = mtx_tf_vec(&m, (Vec){0.0f, 1.0f, 0.0f});
+    Vec target = mtx_tf_point(&m, (Vec){0.0f, 0.0f, destination ? 1.0f : -1.0f});
+    return look_at(eye, up, target);
+}
+
+static int crosses_wormhole(Vec pos, Vec prev, const StageWormhole *w)
+{
+    Mtx m = object_mtx(w->pos, w->rot);
+    Vec center = mtx_tf_point(&m, (Vec){0.0f, 2.0f, 0.0f});
+    m = object_mtx(center, w->rot);
+    pos = mtx_rigid_inv_tf_point(&m, pos);
+    prev = mtx_rigid_inv_tf_point(&m, prev);
+    if ((pos.z < 0.0f && prev.z < 0.0f) || (pos.z > 0.0f && prev.z > 0.0f)) return 0;
+    Vec d = {pos.x - prev.x, pos.y - prev.y, pos.z - prev.z};
+    float x = prev.x, y = prev.y;
+    if (d.z > FLT_EPSILON) {
+        float t = prev.z / d.z;
+        x -= d.x * t;
+        y -= d.y * t;
+    }
+    return x >= -2.0f && x <= 2.0f && y >= -2.0f && y <= 2.0f;
+}
+
+static Vec group_motion(const Sim *sim, int group, Vec point)
+{
+    const GroupState *g = &sim->groups[group];
+    Vec prev = mtx_rigid_inv_tf_point(&g->prev_transform, point);
+    Vec now = mtx_rigid_inv_tf_point(&g->transform, point);
+    return mtx_tf_vec(&g->transform, (Vec){now.x - prev.x, now.y - prev.y, now.z - prev.z});
+}
+
+static Quat quat_mult(Quat a, Quat b)
+{
+    float x = (float)((double)a.y * b.z - (double)a.z * b.y);
+    float y = (float)((double)a.z * b.x - (double)a.x * b.z);
+    float z = (float)((double)a.x * b.y - (double)a.y * b.x);
+    float w = (float)((double)a.y * b.y + (double)a.z * b.z);
+    x = fmadds(a.x, b.w, x);
+    y = fmadds(a.y, b.w, y);
+    z = fmadds(a.z, b.w, z);
+    w = fmadds(a.x, b.x, w);
+    return (Quat){fmadds(a.w, b.x, x), fmadds(a.w, b.y, y), fmadds(a.w, b.z, z), fmsubs(a.w, b.w, w)};
+}
+
+void wormhole_teleport(Sim *sim)
+{
+    const Stage *stage = sim->stage;
+    Ball *b = &sim->ball;
+    PhysBall pb = physball_from_ball(b);
+    const StageWormhole *source = NULL;
+    int from = 0;
+    for (int i = 0; i < stage->group_count && !source; i++) {
+        const StageGroup *g = &stage->groups[i];
+        if (g->wormhole_count <= 0) continue;
+        if (pb.group != i) physball_to_group(sim, &pb, i);
+        for (int j = 0; j < g->wormhole_count; j++)
+            if (crosses_wormhole(pb.pos, pb.prev_pos, &g->wormholes[j])) {
+                source = &g->wormholes[j];
+                from = i;
+                break;
+            }
+    }
+    if (!source || source->dest_group < 0) return;
+    int to = source->dest_group;
+    const StageWormhole *dest = &stage->groups[to].wormholes[source->dest_index];
+    Mtx source_view = wormhole_view(sim, from, source, 0);
+    Mtx dest_view = wormhole_view(sim, to, dest, 1);
+    Mtx inverse = rigid_inverse(&dest_view);
+    Mtx tf = mtx_mult(&inverse, &source_view);
+    Vec motion = group_motion(sim, from, b->pos);
+    b->vel.x += motion.x;
+    b->vel.y += motion.y;
+    b->vel.z += motion.z;
+    Vec pos = mtx_tf_point(&tf, b->pos);
+    b->vel = mtx_tf_vec(&tf, b->vel);
+    motion = group_motion(sim, to, pos);
+    b->vel.x -= motion.x;
+    b->vel.y -= motion.y;
+    b->vel.z -= motion.z;
+    b->transform = mtx_mult(&tf, &b->transform);
+    b->pos = (Vec){b->transform.m[0][3], b->transform.m[1][3], b->transform.m[2][3]};
+    mtx_to_euler_yxz(sim->game, &b->transform, &b->rot_y, &b->rot_x, &b->rot_z);
+    b->prev_transform = mtx_mult(&tf, &b->prev_transform);
+    b->prev_pos = (Vec){b->prev_transform.m[0][3], b->prev_transform.m[1][3], b->prev_transform.m[2][3]};
+    b->ape_spin = quat_mult(b->ape_spin, mtx_to_quat(sim->game, &tf));
+    b->contact_normal = mtx_tf_vec(&tf, b->contact_normal);
+    Camera *c = &sim->camera;
+    c->look = mtx_tf_point(&tf, c->look);
+    Mtx view = tf;
+    mtx_rotate_y(&view, c->yaw);
+    mtx_rotate_x(&view, c->rot_x);
+    mtx_rotate_z(&view, c->rot_z);
+    mtx_to_euler_yxz(sim->game, &view, &c->yaw, &c->rot_x, &c->rot_z);
 }
 
 static Stobj *goal_stobj(Sim *sim, int type, int goal)
@@ -596,7 +848,7 @@ void goal_check(Sim *sim)
         if (pb.group != i) physball_to_group(sim, &pb, i);
         for (int j = 0; j < g->goal_count; j++, goal++) {
             const StageGoal *sg = &g->goals[j];
-            Mtx m = goal_mtx(sg->pos, sg->rot);
+            Mtx m = object_mtx(sg->pos, sg->rot);
             float half = sim->game == GAME_SMB2 ? 1.5f : 1.0f;
             Vec center = mtx_tf_point(&m, (Vec){0.0f, half, 0.0f});
             if (!line_crosses_goal(pb.pos, pb.prev_pos, center, sg->rot, half)) continue;

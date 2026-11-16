@@ -11,8 +11,9 @@
 #include "vec.h"
 
 #define SIM_READY_FRAMES 23
-#define SIM_MAX_STOBJS 128
-#define SIM_MAX_GOALS 8
+#define SIM_MAX_STOBJS 144
+#define SMB1_MAX_STOBJS 128
+#define SIM_MAX_GOALS 16
 #define SIM_MAX_BANANAS 256
 
 enum {
@@ -67,6 +68,11 @@ typedef struct {
     Mtx prev_transform;
     int anim_frame;
     uint32_t playback_state;
+    float seesaw_angle;
+    float seesaw_prev_angle;
+    float seesaw_velocity;
+    Mtx seesaw_transform;
+    Mtx seesaw_inverse;
 } GroupState;
 
 typedef struct {
@@ -127,7 +133,7 @@ typedef struct {
     int collectable;
 } Banana;
 
-enum { STOBJ_BUMPER, STOBJ_JAMABAR, STOBJ_GOAL_TAPE, STOBJ_GOAL_BAG };
+enum { STOBJ_BUMPER, STOBJ_JAMABAR, STOBJ_BUTTON, STOBJ_GOAL_TAPE, STOBJ_GOAL_BAG, STOBJ_RETURN_GATE };
 
 typedef struct {
     Vec pos;
@@ -162,6 +168,9 @@ typedef struct {
     S16Vec goal_rot;
     int tape;
     int opened;
+    uint32_t button_mode;
+    int button_playback;
+    int button_target;
 } Stobj;
 
 typedef struct {
@@ -196,6 +205,7 @@ void sim_step_world(Sim *sim, const World *world);
 void stage_reset(Sim *sim);
 void stage_animate(Sim *sim, int timer);
 void stage_animate_ready(Sim *sim, int timer);
+void seesaw_impulse(Sim *sim, int group, Vec point, Vec force);
 
 void ball_ready(Sim *sim);
 void ball_wait(Sim *sim);
@@ -206,13 +216,16 @@ PhysBall physball_from_ball(const Ball *b);
 void objects_reset(Sim *sim);
 void objects_update(Sim *sim);
 void objects_collide(Sim *sim);
+void wormhole_teleport(Sim *sim);
 void goal_check(Sim *sim);
 int bananas_left(const Sim *sim);
 
 void physball_to_group(const Sim *sim, PhysBall *b, int group);
-void collide_ball_with_stage(const Sim *sim, PhysBall *b);
+Mtx object_mtx(Vec pos, S16Vec rot);
+void collide_ball_with_stage(Sim *sim, PhysBall *b);
 void collide_ball_with_plane(int game, PhysBall *b, const ColiPlane *plane);
 void collide_ball_with_jamabar(const Sim *sim, PhysBall *b, Stobj *o);
+void collide_ball_with_cylinder(const Sim *sim, PhysBall *b, const StageCylinder *c);
 int moving_spheres_touch(Vec prev, Vec pos, Vec other_prev, Vec other_pos, float radius, float other_radius);
 int raycast_stage_down(const Sim *sim, Vec pos, Vec *hit, Vec *normal);
 int ball_fell_out(const Sim *sim, const Ball *ball);

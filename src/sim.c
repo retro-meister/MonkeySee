@@ -17,10 +17,9 @@ const char *sim_init(Sim *sim, int game, const Stage *stage)
     if (game == GAME_SMB2) {
         for (int i = 0; i < stage->group_count; i++) {
             const StageGroup *g = &stage->groups[i];
-            if (g->anim_flags & 2) return "seesaw stages can't be simulated yet";
-            if (g->button_count) return "stage buttons can't be simulated yet";
-            if (g->wormhole_count) return "wormholes can't be simulated yet";
-            if (g->bumper_count || g->jamabar_count) return "SMB2 bumpers and jamabars can't be simulated yet";
+            if (g->jamabar_count) return "SMB2 jamabars can't be simulated yet";
+            for (int j = 0; j < g->button_count; j++)
+                if (g->buttons[j].playback_state > 4) return "stage has an invalid button";
         }
     }
     for (int i = 0; i < stage->group_count; i++)
@@ -119,6 +118,7 @@ void sim_step_world(Sim *sim, const World *world)
     objects_update(sim);
     sim->recorded = *b;
     objects_collide(sim);
+    if (sim->game == GAME_SMB2) wormhole_teleport(sim);
     int fell_before = (b->flags & BALL_FLAG_FALLOUT) != 0;
     goal_check(sim);
     if (sim->bonus && !sim->finished && !bananas_left(sim)) {

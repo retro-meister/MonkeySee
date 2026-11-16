@@ -115,6 +115,7 @@ typedef struct {
     StageSphere *spheres;
     int cylinder_count;
     StageCylinder *cylinders;
+    int has_shape_lists;
     int fallout_volume_count;
     StageFalloutVolume *fallout_volumes;
     int button_count;
@@ -151,6 +152,7 @@ typedef struct {
     StageGroup *groups;
     ModelBound bumper_model;
     ModelBound jamabar_model;
+    ModelBound button_models[5];
     ModelBound goal_model;
     ModelBound goal_tape_model;
     ModelBound goal_bag_model;
