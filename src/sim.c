@@ -3,17 +3,20 @@
 
 #include "sim.h"
 
-const char *sim_init(Sim *sim, int game, const Stage *stage)
+const char *sim_init(Sim *sim, int game, const Stage *stage, const MotionData *motion)
 {
     memset(sim, 0, sizeof *sim);
     if (game != GAME_SMB1 && game != GAME_SMB2) return "unknown game";
+    if (game == GAME_SMB2 && (!motion || !motion->loaded)) return "character motion data is not loaded";
     if (game == GAME_SMB1 && stage->stage_id == 92) return "Bonus Wave's moving floor can't be simulated yet";
     if (stage->has_race_data) return "Monkey Race stage data can't be simulated yet";
     sim->game = game;
     sim->stage = stage;
-    static const int bonus_stages[] = {91, 92, 93, 94, 95, 134};
-    for (size_t i = 0; i < sizeof bonus_stages / sizeof bonus_stages[0]; i++)
-        if (game == GAME_SMB1 && stage->stage_id == bonus_stages[i]) sim->bonus = 1;
+    if (motion) sim->motion = *motion;
+    static const int smb1_bonus_stages[] = {91, 92, 93, 94, 95, 134};
+    if (game == GAME_SMB1)
+        for (size_t i = 0; i < sizeof smb1_bonus_stages / sizeof smb1_bonus_stages[0]; i++)
+            if (stage->stage_id == smb1_bonus_stages[i]) sim->bonus = 1;
     if (game == GAME_SMB2) {
         for (int i = 0; i < stage->group_count; i++) {
             const StageGroup *g = &stage->groups[i];
@@ -36,6 +39,28 @@ void sim_free(Sim *sim)
     sim->groups = NULL;
 }
 
+static size_t groups_size(const Sim *sim)
+{
+    return (sim->stage->group_count ? (size_t)sim->stage->group_count : 1) * sizeof *sim->groups;
+}
+
+const char *sim_clone(Sim *dst, const Sim *src)
+{
+    *dst = *src;
+    dst->groups = malloc(groups_size(src));
+    if (!dst->groups) return "out of memory";
+    memcpy(dst->groups, src->groups, groups_size(src));
+    return NULL;
+}
+
+void sim_copy(Sim *dst, const Sim *src)
+{
+    GroupState *groups = dst->groups;
+    *dst = *src;
+    dst->groups = groups;
+    memcpy(dst->groups, src->groups, groups_size(src));
+}
+
 const char *sim_ready(Sim *sim, int stage_timer)
 {
     return sim_ready_duration(sim, stage_timer, stage_timer);
@@ -45,7 +70,6 @@ const char *sim_ready_duration(Sim *sim, int stage_timer, int ready_frames)
 {
     if (ready_frames < SIM_READY_FRAMES || stage_timer < ready_frames)
         return "replay header has an invalid stage timer";
-    if (sim->game == GAME_SMB2 && !sim->motion.loaded) return "character motion data is not loaded";
     stage_reset(sim);
     objects_reset(sim);
     sim->stage_timer = 0x77;
@@ -107,7 +131,8 @@ void sim_step_world(Sim *sim, const World *world)
         b->flags |= BALL_FLAG_NO_GRAVITY | BALL_FLAG_GOAL_SLOWDOWN;
     }
     sim->world_down = world->down;
-    stage_animate(sim, sim->stage_timer + (sim->game == GAME_SMB2));
+    int anim_timer = sim->game == GAME_SMB2 ? sim->stage_timer + 1 : sim->stage_timer;
+    stage_animate(sim, anim_timer);
     ball_step(sim, world->tilt.x, world->tilt.z, sim->camera.yaw);
     ball_update_facing(sim);
     if (sim->game == GAME_SMB2) ape_step(sim);

@@ -53,10 +53,15 @@ static const char *recover_smb2(Sim *sim, const Replay *r, RecoveredFrame *frame
     *mismatch = (Mismatch){0};
     const char *err = sim_ready_duration(sim, r->stage_timer - r->frame_count, ready_frames);
     if (err) return err;
-    size_t group_bytes = (sim->stage->group_count ? (size_t)sim->stage->group_count : 1) * sizeof *sim->groups;
-    GroupState *trial_groups = malloc(2 * group_bytes);
-    if (!trial_groups) return "out of memory";
-    GroupState *selected_groups = (GroupState *)((unsigned char *)trial_groups + group_bytes);
+    Sim trial, selected;
+    err = sim_clone(&trial, sim);
+    if (!err) err = sim_clone(&selected, sim);
+    else selected.groups = NULL;
+    if (err) {
+        sim_free(&trial);
+        sim_free(&selected);
+        return err;
+    }
     StickInput candidates[121 * 121];
     World world;
     world_reset(&world);
@@ -77,61 +82,61 @@ static const char *recover_smb2(Sim *sim, const Replay *r, RecoveredFrame *frame
             if (!same_tilt(world.tilt, f)) { mismatch->kind = MISMATCH_TILT; break; }
             sim_step_world(sim, &world);
             if (!verify_frame(sim->game, &sim->recorded, f, recon, mismatch)) break;
-        } else {
-            int count = recover_sticks_smb2(sim->game, sim->camera.yaw, world.up,
-                                            (Tilt){f->tilt_x, f->tilt_z}, f->tilt_z_mask,
-                                            candidates, 121 * 121);
-            out->candidates = count;
-            if (!count) { mismatch->kind = MISMATCH_TILT; break; }
-            if (count == 1) {
-                out->stick = candidates[0];
-                world_step(sim->game, &world, sim->camera.yaw, out->stick, 1);
-                out->tilt = world.tilt;
-                sim_step_world(sim, &world);
-                if (!verify_frame(sim->game, &sim->recorded, f, recon, mismatch)) break;
-            } else {
-                Sim selected;
-                World selected_world;
-                float selected_recon[3];
-                int matches = 0;
-                for (int c = 0; c < count; c++) {
-                    Sim trial = *sim;
-                    trial.groups = trial_groups;
-                    memcpy(trial.groups, sim->groups, group_bytes);
-                    World next = world;
-                    world_step(sim->game, &next, sim->camera.yaw, candidates[c], 1);
-                    sim_step_world(&trial, &next);
-                    float next_recon[3];
-                    memcpy(next_recon, recon, sizeof next_recon);
-                    if (!verify_frame(sim->game, &trial.recorded, f, next_recon, mismatch)) continue;
-                    matches++;
-                    if (matches == 1) {
-                        selected = trial;
-                        selected_world = next;
-                        memcpy(selected_groups, trial.groups, group_bytes);
-                        memcpy(selected_recon, next_recon, sizeof selected_recon);
-                        out->stick = candidates[c];
-                    }
-                }
-                if (!matches) break;
-                out->candidates = matches;
-                if (matches > 1) {
-                    mismatch->kind = MISMATCH_AMBIGUOUS;
-                    mismatch->candidates = matches;
-                    break;
-                }
-                GroupState *groups = sim->groups;
-                *sim = selected;
-                sim->groups = groups;
-                memcpy(sim->groups, selected_groups, group_bytes);
-                memcpy(recon, selected_recon, sizeof recon);
-                world = selected_world;
-                out->tilt = world.tilt;
-            }
+            *recovered = i + 1;
+            continue;
         }
+        int count = recover_sticks_smb2(sim->game, sim->camera.yaw, world.up, (Tilt){f->tilt_x, f->tilt_z},
+                                        f->tilt_z_mask, candidates, 121 * 121);
+        out->candidates = count;
+        if (!count) { mismatch->kind = MISMATCH_TILT; break; }
+        if (count == 1) {
+            out->stick = candidates[0];
+            world_step(sim->game, &world, sim->camera.yaw, out->stick, 1);
+            out->tilt = world.tilt;
+            sim_step_world(sim, &world);
+            if (!verify_frame(sim->game, &sim->recorded, f, recon, mismatch)) break;
+            *recovered = i + 1;
+            continue;
+        }
+        World selected_world = world;
+        float selected_recon[3];
+        Mismatch failure = *mismatch;
+        int matches = 0;
+        for (int c = 0; c < count; c++) {
+            sim_copy(&trial, sim);
+            World next = world;
+            world_step(sim->game, &next, sim->camera.yaw, candidates[c], 1);
+            sim_step_world(&trial, &next);
+            float next_recon[3] = {recon[0], recon[1], recon[2]};
+            Mismatch result = *mismatch;
+            if (!verify_frame(sim->game, &trial.recorded, f, next_recon, &result)) {
+                if (c == 0) failure = result;
+                continue;
+            }
+            if (++matches > 1) continue;
+            sim_copy(&selected, &trial);
+            selected_world = next;
+            memcpy(selected_recon, next_recon, sizeof selected_recon);
+            out->stick = candidates[c];
+        }
+        out->candidates = matches;
+        if (!matches) {
+            *mismatch = failure;
+            break;
+        }
+        if (matches > 1) {
+            mismatch->kind = MISMATCH_AMBIGUOUS;
+            mismatch->candidates = matches;
+            break;
+        }
+        sim_copy(sim, &selected);
+        memcpy(recon, selected_recon, sizeof recon);
+        world = selected_world;
+        out->tilt = world.tilt;
         *recovered = i + 1;
     }
-    free(trial_groups);
+    sim_free(&trial);
+    sim_free(&selected);
     return NULL;
 }
 
@@ -144,29 +149,25 @@ const char *recover_replay(Sim *sim, const Replay *r, RecoveredFrame *frames, in
     if (err || *recovered == r->frame_count || stage_timer < 360) return err;
     int best_count = *recovered;
     Mismatch best_mismatch = *mismatch;
-    Sim best = *sim;
-    size_t group_bytes = (sim->stage->group_count ? (size_t)sim->stage->group_count : 1) * sizeof *sim->groups;
-    GroupState *best_groups = malloc(group_bytes);
+    Sim best;
+    err = sim_clone(&best, sim);
     RecoveredFrame *best_frames = frames && best_count ? malloc((size_t)best_count * sizeof *frames) : NULL;
-    if (!best_groups || (frames && best_count && !best_frames)) {
-        free(best_groups);
+    if (!err && frames && best_count && !best_frames) err = "out of memory";
+    if (err) {
+        sim_free(&best);
         free(best_frames);
-        return "out of memory";
+        return err;
     }
-    memcpy(best_groups, sim->groups, group_bytes);
     if (best_frames) memcpy(best_frames, frames, (size_t)best_count * sizeof *frames);
     err = recover_smb2(sim, r, frames, 360, recovered, mismatch);
     if (err || *recovered <= best_count) {
-        GroupState *groups = sim->groups;
-        *sim = best;
-        sim->groups = groups;
-        memcpy(sim->groups, best_groups, group_bytes);
+        sim_copy(sim, &best);
         if (best_frames) memcpy(frames, best_frames, (size_t)best_count * sizeof *frames);
         *recovered = best_count;
         *mismatch = best_mismatch;
         err = NULL;
     }
-    free(best_groups);
+    sim_free(&best);
     free(best_frames);
     return err;
 }

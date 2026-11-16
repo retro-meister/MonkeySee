@@ -2,6 +2,13 @@
 
 #include "sim.h"
 
+#define SMB2_STAGE_LABYRINTH 346
+
+static int pitch_base(const Sim *sim)
+{
+    return sim->stage->stage_id == SMB2_STAGE_LABYRINTH ? 0 : 0x200;
+}
+
 static int16_t yaw_toward(Vec from, Vec to)
 {
     return wrap_s16(mu_atan2(to.x - from.x, to.z - from.z) - 0x8000);
@@ -9,7 +16,7 @@ static int16_t yaw_toward(Vec from, Vec to)
 
 static float look_height(const Sim *sim, float y)
 {
-    double height = sim->game == GAME_SMB2 ? 0.8 + (sim->stage->stage_id == 346 ? 0.0 : 0.18) : 0.5;
+    double height = sim->game == GAME_SMB2 ? 0.8 + (sim->stage->stage_id == SMB2_STAGE_LABYRINTH ? 0.0 : 0.18) : 0.5;
     return (float)((double)y + height);
 }
 
@@ -35,7 +42,7 @@ void camera_init(Sim *sim, int16_t start_yaw)
     c->yaw = yaw_toward(c->eye, c->look);
     c->pitch = 0;
     c->yaw_turn = 0;
-    c->rot_x = sim->game == GAME_SMB2 ? wrap_s16(-0x900 - (sim->stage->stage_id == 346 ? 0 : 0x200)) : 0;
+    c->rot_x = sim->game == GAME_SMB2 ? wrap_s16(-0x900 - pitch_base(sim)) : 0;
     c->rot_z = 0;
     c->standstill = 0;
 }
@@ -44,7 +51,7 @@ static void camera_level_smb2(Sim *sim)
 {
     const Ball *b = &sim->ball;
     Camera *c = &sim->camera;
-    if (sim->ape.animation == 4) {
+    if (sim->ape.animation == APE_ANIM_IDLE) {
         if (c->standstill < 60) c->standstill++;
     } else if (c->standstill > 0) c->standstill--;
     Vec d = {c->boom.x - c->look.x, c->boom.y - c->look.y, c->boom.z - c->look.z};
@@ -79,7 +86,7 @@ static void camera_level_smb2(Sim *sim)
     turn = wrap_s16(yaw - c->yaw);
     turn = turn < -0x300 ? -0x300 : turn > 0x300 ? 0x300 : turn;
     yaw = wrap_s16(c->yaw + turn);
-    int base = sim->stage->stage_id == 346 ? 0 : 0x200;
+    int base = pitch_base(sim);
     if (pitch < base - 0x3000) pitch = base - 0x3000;
     else if (pitch > base + 0x3000) pitch = base + 0x3000;
     int16_t smoothed = wrap_s16(fctiw((double)c->pitch * (c->pitch < 0 ? 0.99 : 0.95), ROUND_TOWARD_ZERO));
@@ -282,7 +289,7 @@ void ape_init(Sim *sim, int16_t start_yaw)
     mtx_rotate_y(&m, sim->game == GAME_SMB2 ? start_yaw : wrap_s16(start_yaw - 0x4000));
     sim->ape = (Ape){0};
     sim->ape.orientation = mtx_to_quat(sim->game, &m);
-    sim->ape.animation = 5;
+    sim->ape.animation = APE_ANIM_START;
 }
 
 void ape_step(Sim *sim)

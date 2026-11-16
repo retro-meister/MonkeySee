@@ -39,6 +39,8 @@ enum {
 
 enum { BALL_STATE_PLAY, BALL_STATE_GOAL_INIT, BALL_STATE_GOAL_MAIN };
 
+enum { APE_ANIM_LANDING = 0, APE_ANIM_ROLLING = 1, APE_ANIM_IDLE = 4, APE_ANIM_START = 5 };
+
 typedef struct {
     Vec point;
     Vec normal;
@@ -195,8 +197,10 @@ typedef struct {
     Banana bananas[SIM_MAX_BANANAS];
 } Sim;
 
-const char *sim_init(Sim *sim, int game, const Stage *stage);
+const char *sim_init(Sim *sim, int game, const Stage *stage, const MotionData *motion);
 void sim_free(Sim *sim);
+const char *sim_clone(Sim *dst, const Sim *src);
+void sim_copy(Sim *dst, const Sim *src);
 const char *sim_ready(Sim *sim, int stage_timer);
 const char *sim_ready_duration(Sim *sim, int stage_timer, int ready_frames);
 void sim_step(Sim *sim, int16_t tilt_x, int16_t tilt_z);

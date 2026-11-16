@@ -135,10 +135,10 @@ static int cmd_dump(const char *path)
             continue;
         }
         printf("%s %s g%d flags=%04x stage=%u diff=%u floor=%u char=%u player=%s start=%08x,%08x,%08x "
-               "timers=%d,%d,%d,%d stage_timer=%d save=%08x crc=%d trunc=%d n=%d\n",
+               "timer_start=%d timer_end=%d goal_entered=%d stage_timer=%d save=%08x crc=%d trunc=%d n=%d\n",
                r.name, r.label, r.game, r.flags, r.stage_id, r.difficulty, r.floor, r.character, r.player,
                float_bits(r.start[0]), float_bits(r.start[1]), float_bits(r.start[2]), r.timer_start,
-               r.frame_count, r.timer_end, r.goal_entered, r.stage_timer, r.save_time, r.crc_ok,
+               r.timer_end, r.goal_entered, r.stage_timer, r.save_time, r.crc_ok,
                r.truncated_bytes, r.frame_count);
         for (int f = 0; f < r.frame_count; f++) {
             const ReplayFrame *fr = &r.frames[f];
@@ -299,8 +299,7 @@ static int run_replay(const char *iso_path, const Replay *r, int recover)
     Mismatch m;
     int verified = 0;
     RecoveredFrame *inputs = NULL;
-    err = sim_init(&sim, r->game, &stage);
-    if (!err && r->game == GAME_SMB2) sim.motion = motion;
+    err = sim_init(&sim, r->game, &stage, r->game == GAME_SMB2 ? &motion : NULL);
     if (!err && recover) {
         inputs = calloc(r->frame_count ? (size_t)r->frame_count : 1, sizeof *inputs);
         if (!inputs) err = "out of memory";
