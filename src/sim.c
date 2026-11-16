@@ -66,6 +66,7 @@ const char *sim_ready(Sim *sim, int stage_timer)
     }
     sim->frame = 0;
     sim->stage_timer = stage_timer;
+    sim->camera.yaw = camera_yaw;
     return NULL;
 }
 

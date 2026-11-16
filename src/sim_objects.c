@@ -51,6 +51,7 @@ static Vec stobj_position(const Sim *sim, const Stobj *o)
 
 static void tape_reset(Sim *sim, Stobj *o, GoalTape *t)
 {
+    t->broken = 0;
     Mtx m = goal_mtx(sim, o->pos, o->rot);
     Vec hit;
     if (raycast_stage_down(sim, mtx_tf_point(&m, o->origin), &hit, 0))
