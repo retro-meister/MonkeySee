@@ -1,0 +1,190 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__EMSCRIPTEN__)
+#include <sys/wait.h>
+#endif
+
+#include "native.h"
+#include "sokol_app.h"
+
+static char chosen[NATIVE_MAX_FILES][LIBRARY_PATH_SIZE];
+
+#if defined(__APPLE__)
+#import <AppKit/AppKit.h>
+
+void native_maximize(void)
+{
+    NSWindow *window = (__bridge NSWindow *)sapp_macos_get_window();
+    NSScreen *screen = window.screen ? window.screen : [NSScreen mainScreen];
+    if (window && screen) [window setFrame:screen.visibleFrame display:YES];
+}
+
+int native_open(int kind, NativeOpened done, void *data)
+{
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseFiles = YES;
+    panel.canChooseDirectories = YES;
+    panel.allowsMultipleSelection = YES;
+    panel.message = kind == NATIVE_DISCS ? @"Choose Super Monkey Ball disc images (.iso, .gcm) or a folder of them"
+                                         : @"Choose memory cards (.raw, .gci) or a folder of them";
+    [panel beginWithCompletionHandler:^(NSModalResponse result) {
+        int count = 0;
+        if (result == NSModalResponseOK) {
+            for (NSURL *url in panel.URLs) {
+                if (count == NATIVE_MAX_FILES) break;
+                const char *path = url.fileSystemRepresentation;
+                if (path && strlen(path) < LIBRARY_PATH_SIZE) strcpy(chosen[count++], path);
+            }
+        }
+        done(data, chosen, count);
+    }];
+    return 0;
+}
+
+int native_save(const char *name, NativeSaved done, void *data)
+{
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.nameFieldStringValue = [NSString stringWithUTF8String:name];
+    [panel beginWithCompletionHandler:^(NSModalResponse result) {
+        const char *path = result == NSModalResponseOK ? panel.URL.fileSystemRepresentation : NULL;
+        done(data, path && strlen(path) < LIBRARY_PATH_SIZE ? path : NULL);
+    }];
+    return 0;
+}
+
+#elif defined(_WIN32)
+#include <windows.h>
+#include <commdlg.h>
+
+#define NATIVE_BUFFER 65536
+
+void native_maximize(void)
+{
+    ShowWindow((HWND)sapp_win32_get_hwnd(), SW_MAXIMIZE);
+}
+
+int native_open(int kind, NativeOpened done, void *data)
+{
+    char *buffer = calloc(NATIVE_BUFFER, 1);
+    if (!buffer) return 0;
+    OPENFILENAMEA dialog = {
+        .lStructSize = sizeof dialog,
+        .hwndOwner = (HWND)sapp_win32_get_hwnd(),
+        .lpstrFilter = kind == NATIVE_DISCS ? "Disc images (.iso, .gcm)\0*.iso;*.gcm\0All files\0*.*\0"
+                                            : "Memory cards (.raw, .gci)\0*.raw;*.gci\0All files\0*.*\0",
+        .lpstrFile = buffer,
+        .nMaxFile = NATIVE_BUFFER,
+        .Flags = OFN_EXPLORER | OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR,
+    };
+    int count = 0;
+    if (GetOpenFileNameA(&dialog)) {
+        const char *dir = buffer, *name = buffer + strlen(buffer) + 1;
+        if (!*name && strlen(dir) < LIBRARY_PATH_SIZE) strcpy(chosen[count++], dir);
+        for (; *name && count < NATIVE_MAX_FILES; name += strlen(name) + 1)
+            if (snprintf(chosen[count], LIBRARY_PATH_SIZE, "%s\\%s", dir, name) < LIBRARY_PATH_SIZE) count++;
+    }
+    free(buffer);
+    done(data, chosen, count);
+    return 0;
+}
+
+int native_save(const char *name, NativeSaved done, void *data)
+{
+    char buffer[LIBRARY_PATH_SIZE];
+    snprintf(buffer, sizeof buffer, "%s", name);
+    OPENFILENAMEA dialog = {
+        .lStructSize = sizeof dialog,
+        .hwndOwner = (HWND)sapp_win32_get_hwnd(),
+        .lpstrFilter = "MP4 video\0*.mp4\0",
+        .lpstrFile = buffer,
+        .nMaxFile = sizeof buffer,
+        .lpstrDefExt = "mp4",
+        .Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR,
+    };
+    done(data, GetSaveFileNameA(&dialog) ? buffer : NULL);
+    return 0;
+}
+
+#elif !defined(__EMSCRIPTEN__)
+
+void native_maximize(void)
+{
+}
+
+static int run_picker(const char *zenity, const char *kdialog, int multiple)
+{
+    const char *commands[] = {zenity, kdialog};
+    for (int i = 0; i < 2; i++) {
+        FILE *f = popen(commands[i], "r");
+        if (!f) continue;
+        int count = 0;
+        char line[LIBRARY_PATH_SIZE];
+        while (count < (multiple ? NATIVE_MAX_FILES : 1) && fgets(line, sizeof line, f)) {
+            line[strcspn(line, "\r\n")] = '\0';
+            if (line[0]) strcpy(chosen[count++], line);
+        }
+        int status = pclose(f);
+        if (status == 0 || count) return count;
+        if (status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 1) return 0;
+    }
+    return NATIVE_UNSUPPORTED;
+}
+
+int native_open(int kind, NativeOpened done, void *data)
+{
+    const char *title = kind == NATIVE_DISCS ? "Choose disc images (.iso, .gcm)" : "Choose memory cards (.raw, .gci)";
+    const char *filter = kind == NATIVE_DISCS ? "*.iso *.gcm" : "*.raw *.gci";
+    char zenity[256], kdialog[256];
+    snprintf(zenity, sizeof zenity,
+             "zenity --file-selection --multiple --separator='\n' --title='%s' --file-filter='%s' 2>/dev/null", title, filter);
+    snprintf(kdialog, sizeof kdialog, "kdialog --getopenfilename . '%s' --multiple --separate-output 2>/dev/null", filter);
+    int count = run_picker(zenity, kdialog, 1);
+    if (count == NATIVE_UNSUPPORTED) return count;
+    done(data, chosen, count);
+    return 0;
+}
+
+static int shell_safe(const char *text)
+{
+    return strchr(text, '\'') == NULL;
+}
+
+int native_save(const char *name, NativeSaved done, void *data)
+{
+    if (!shell_safe(name)) return NATIVE_UNSUPPORTED;
+    char zenity[256], kdialog[256];
+    snprintf(zenity, sizeof zenity,
+             "zenity --file-selection --save --confirm-overwrite --filename='%s' 2>/dev/null", name);
+    snprintf(kdialog, sizeof kdialog, "kdialog --getsavefilename '%s' 2>/dev/null", name);
+    int count = run_picker(zenity, kdialog, 0);
+    if (count == NATIVE_UNSUPPORTED) return count;
+    done(data, count ? chosen[0] : NULL);
+    return 0;
+}
+
+#else
+
+void native_maximize(void)
+{
+}
+
+int native_open(int kind, NativeOpened done, void *data)
+{
+    (void)kind;
+    (void)done;
+    (void)data;
+    (void)chosen;
+    return NATIVE_UNSUPPORTED;
+}
+
+int native_save(const char *name, NativeSaved done, void *data)
+{
+    (void)name;
+    (void)done;
+    (void)data;
+    return NATIVE_UNSUPPORTED;
+}
+
+#endif

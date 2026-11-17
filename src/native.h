@@ -1,0 +1,18 @@
+#ifndef MONKEYSEE_NATIVE_H
+#define MONKEYSEE_NATIVE_H
+
+#include "library.h"
+
+#define NATIVE_UNSUPPORTED (-1)
+#define NATIVE_MAX_FILES 16
+
+enum { NATIVE_CARDS, NATIVE_DISCS };
+
+typedef void (*NativeOpened)(void *data, char (*paths)[LIBRARY_PATH_SIZE], int count);
+typedef void (*NativeSaved)(void *data, const char *path);
+
+int native_open(int kind, NativeOpened done, void *data);
+int native_save(const char *name, NativeSaved done, void *data);
+void native_maximize(void);
+
+#endif
