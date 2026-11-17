@@ -127,8 +127,18 @@ static int key_event(Browser *b, const sapp_event *e)
                      e->key_code == SAPP_KEYCODE_BACKSPACE;
     if (e->key_repeat && !repeatable) return BROWSER_NONE;
     switch (e->key_code) {
-    case SAPP_KEYCODE_UP: select_row(b, next_replay(b, b->selected, -1)); break;
-    case SAPP_KEYCODE_DOWN: select_row(b, next_replay(b, b->selected, 1)); break;
+    case SAPP_KEYCODE_UP: {
+        int row = next_replay(b, b->selected, -1);
+        if (row < 0 && !e->key_repeat) row = next_replay(b, b->row_count, -1);
+        select_row(b, row);
+        break;
+    }
+    case SAPP_KEYCODE_DOWN: {
+        int row = next_replay(b, b->selected, 1);
+        if (row < 0 && !e->key_repeat) row = next_replay(b, -1, 1);
+        select_row(b, row);
+        break;
+    }
     case SAPP_KEYCODE_HOME: select_row(b, next_replay(b, -1, 1)); break;
     case SAPP_KEYCODE_END: select_row(b, next_replay(b, b->row_count, -1)); break;
     case SAPP_KEYCODE_PAGE_DOWN: {
