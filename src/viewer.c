@@ -163,7 +163,11 @@ static void export_all_chosen(void *data, const char *path)
     args[n++] = "--combine";
     for (int game = GAME_SMB1; game <= GAME_SMB2; game++)
         if (v->library->discs.score[game]) args[n++] = v->library->discs.path[game];
-    for (int i = 0; i < v->library->source_count && n < EXPORT_MAX_ARGS - 3; i++) args[n++] = v->library->sources[i];
+    if (n + v->library->source_count + 3 > EXPORT_MAX_ARGS) {
+        set_status(v, "TOO MANY MEMORY CARDS LOADED TO EXPORT AT ONCE");
+        return;
+    }
+    for (int i = 0; i < v->library->source_count; i++) args[n++] = v->library->sources[i];
     const char *err = export_start(&v->export, args, n, path);
     set_status(v, err ? err : NULL);
 }
@@ -384,6 +388,9 @@ static void viewer_cleanup(void *data)
 {
     Viewer *v = data;
     close_playback(v);
+#ifdef VIEWER_EXPORT
+    export_cancel(&v->export);
+#endif
     renderer_free(&v->renderer);
     browser_free(&v->browser);
     library_free(v->library);

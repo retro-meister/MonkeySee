@@ -6,6 +6,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
 extern char **environ;
@@ -24,7 +25,12 @@ static int append_argument(char *line, size_t size, const char *arg)
 {
     size_t n = strlen(line);
     if (strchr(arg, '"')) return 0;
-    return snprintf(line + n, size - n, "%s\"%s\"", n ? " " : "", arg) < (int)(size - n);
+    size_t slashes = 0;
+    for (const char *c = arg; *c; c++) slashes = *c == '\\' ? slashes + 1 : 0;
+    if (snprintf(line + n, size - n, "%s\"%s%.*s\"", n ? " " : "", arg, (int)slashes, arg + strlen(arg) - slashes) >=
+        (int)(size - n))
+        return 0;
+    return 1;
 }
 
 static const char *spawn(Export *e, char *const argv[], const char *log)
@@ -32,18 +38,50 @@ static const char *spawn(Export *e, char *const argv[], const char *log)
     static char line[6 * LIBRARY_PATH_SIZE];
     line[0] = '\0';
     for (int i = 0; argv[i]; i++)
-        if (!append_argument(line, sizeof line, argv[i])) return "a path contains characters that can't be passed on";
+        if (!append_argument(line, sizeof line, argv[i])) return "too many files or a path that can't be passed on";
     SECURITY_ATTRIBUTES inherit = {sizeof inherit, NULL, TRUE};
     HANDLE out = CreateFileA(log, GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (out == INVALID_HANDLE_VALUE) return "cannot create the export log";
     STARTUPINFOA startup = {.cb = sizeof startup, .dwFlags = STARTF_USESTDHANDLES, .hStdOutput = out, .hStdError = out};
     PROCESS_INFORMATION process;
-    BOOL ok = CreateProcessA(NULL, line, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &startup, &process);
+    HANDLE job = CreateJobObjectA(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits)) {
+        if (job) CloseHandle(job);
+        CloseHandle(out);
+        return "cannot start the video export";
+    }
+    BOOL ok = CreateProcessA(NULL, line, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, NULL, &startup,
+                             &process);
     CloseHandle(out);
-    if (!ok) return "cannot start the video export";
+    if (ok && !AssignProcessToJobObject(job, process.hProcess)) {
+        TerminateProcess(process.hProcess, 1);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        ok = FALSE;
+    }
+    if (!ok) {
+        CloseHandle(job);
+        return "cannot start the video export";
+    }
+    ResumeThread(process.hThread);
     CloseHandle(process.hThread);
     e->process = process.hProcess;
+    e->job = job;
     return NULL;
+}
+
+static void stop(Export *e)
+{
+    TerminateJobObject(e->job, 1);
+    WaitForSingleObject(e->process, INFINITE);
+}
+
+static void release(Export *e)
+{
+    CloseHandle(e->process);
+    CloseHandle(e->job);
 }
 
 static int wait_done(Export *e, int *code)
@@ -51,7 +89,7 @@ static int wait_done(Export *e, int *code)
     if (WaitForSingleObject(e->process, 0) != WAIT_OBJECT_0) return 0;
     DWORD status = 1;
     GetExitCodeProcess(e->process, &status);
-    CloseHandle(e->process);
+    release(e);
     *code = (int)status;
     return 1;
 }
@@ -62,8 +100,13 @@ static const char *spawn(Export *e, char *const argv[], const char *log)
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_addopen(&actions, 1, log, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     posix_spawn_file_actions_adddup2(&actions, 1, 2);
+    posix_spawnattr_t attributes;
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+    posix_spawnattr_setpgroup(&attributes, 0);
     pid_t pid;
-    int failed = posix_spawn(&pid, argv[0], &actions, NULL, argv, environ);
+    int failed = posix_spawn(&pid, argv[0], &actions, &attributes, argv, environ);
+    posix_spawnattr_destroy(&attributes);
     posix_spawn_file_actions_destroy(&actions);
     if (failed) return "cannot start the video export";
     e->pid = pid;
@@ -76,6 +119,13 @@ static int wait_done(Export *e, int *code)
     if (waitpid((pid_t)e->pid, &status, WNOHANG) != (pid_t)e->pid) return 0;
     *code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
     return 1;
+}
+
+static void stop(Export *e)
+{
+    int status;
+    kill(-(pid_t)e->pid, SIGTERM);
+    waitpid((pid_t)e->pid, &status, 0);
 }
 #endif
 
@@ -119,18 +169,21 @@ const char *export_progress(Export *e)
     return e->progress;
 }
 
-static void read_failure(Export *e)
+static void read_result(Export *e, int code)
 {
-    char log[LIBRARY_PATH_SIZE], line[512];
+    char log[LIBRARY_PATH_SIZE], line[512 + LIBRARY_PATH_SIZE];
+    int saved = code == 0 || code == 3;
     snprintf(e->message, sizeof e->message, "VIDEO EXPORT FAILED");
-    if (!log_path(e, log)) return;
-    FILE *f = fopen(log, "r");
-    if (!f) return;
-    while (fgets(line, sizeof line, f)) {
+    FILE *f = log_path(e, log) ? fopen(log, "r") : NULL;
+    while (f && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = '\0';
         if (strncmp(line, "monkeysee: ", 11) == 0) snprintf(e->message, sizeof e->message, "%s", line + 11);
+        if (strncmp(line, "video: ", 7) == 0 && strcmp(line + 7, e->out) == 0) saved = 1;
     }
-    fclose(f);
+    if (f) fclose(f);
+    if (saved)
+        snprintf(e->message, sizeof e->message, "%s: %s", code == 0 || code == 3 ? "VIDEO SAVED" : "VIDEO SAVED WITH ERRORS",
+                 e->out);
 }
 
 int export_finished(Export *e)
@@ -138,8 +191,17 @@ int export_finished(Export *e)
     int code;
     if (!e->running || !wait_done(e, &code)) return 0;
     e->running = 0;
-    if (code == 0 || code == 3) snprintf(e->message, sizeof e->message, "VIDEO SAVED: %s", e->out);
-    else read_failure(e);
+    read_result(e, code);
     video_remove_dir(e->work);
     return 1;
+}
+
+void export_cancel(Export *e)
+{
+    if (!e->running) return;
+    stop(e);
+    int code;
+    wait_done(e, &code);
+    e->running = 0;
+    video_remove_dir(e->work);
 }

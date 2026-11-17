@@ -9,14 +9,16 @@ typedef struct {
     char message[LIBRARY_PATH_SIZE + 128];
     char progress[64];
     void *process;
+    void *job;
     long pid;
     int running;
 } Export;
 
-#define EXPORT_MAX_ARGS 40
+#define EXPORT_MAX_ARGS 128
 
 const char *export_start(Export *export, const char *const *args, int count, const char *out_path);
 int export_finished(Export *export);
 const char *export_progress(Export *export);
+void export_cancel(Export *export);
 
 #endif
