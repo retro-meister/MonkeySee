@@ -44,6 +44,7 @@ else()
 endif()
 
 option(MONKEYSEE_DOLPHIN "Build the bundled headless Dolphin used by the video command" OFF)
+set(DOLPHIN_CMAKE_ARGS "" CACHE STRING "Extra CMake arguments for the bundled Dolphin build")
 if(MONKEYSEE_DOLPHIN)
     include(ExternalProject)
     if(WIN32)
@@ -57,6 +58,7 @@ if(MONKEYSEE_DOLPHIN)
         CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release -DENABLE_QT=OFF -DENABLE_NOGUI=ON -DENABLE_TESTS=OFF
                    -DENABLE_ANALYTICS=OFF -DENABLE_AUTOUPDATE=OFF -DENABLE_CLI_TOOL=OFF
                    -DUSE_RETRO_ACHIEVEMENTS=OFF -DUSE_DISCORD_PRESENCE=OFF
+                   ${DOLPHIN_CMAKE_ARGS}
         BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target dolphin-nogui --parallel
         BUILD_ALWAYS ON
         EXCLUDE_FROM_ALL ON

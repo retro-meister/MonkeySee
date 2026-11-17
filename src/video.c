@@ -32,11 +32,15 @@
 
 #ifdef _WIN32
 #define DOLPHIN_NAME "DolphinNoGUI.exe"
+#define FFMPEG_NAME "ffmpeg.exe"
 #else
 #define DOLPHIN_NAME "dolphin-emu-nogui"
+#define FFMPEG_NAME "ffmpeg"
 #endif
-#ifdef __APPLE__
+#if defined(__APPLE__)
 #define DOLPHIN_BACKEND "Metal"
+#elif defined(_WIN32)
+#define DOLPHIN_BACKEND "D3D"
 #else
 #define DOLPHIN_BACKEND "Vulkan"
 #endif
@@ -556,6 +560,15 @@ static const char *exe_dir(char *out)
     return NULL;
 }
 
+static void ffmpeg_program(char *out)
+{
+    char dir[PATH_SIZE], path[PATH_SIZE];
+    FILE *f = NULL;
+    if (!exe_dir(dir) && join(path, dir, FFMPEG_NAME) && quote(out, path)) f = fopen(path, "rb");
+    if (f) fclose(f);
+    else strcpy(out, "ffmpeg");
+}
+
 static const char *build_movies(const Job *job, const RecoveredFrame *inputs, int count, int *route_end)
 {
     RawStickMap *map = malloc(sizeof *map);
@@ -597,18 +610,20 @@ static const char *encode(const Job *job, const char *dump, const char *dsp, con
     int width = wide ? OVERLAY_WIDE_WIDTH : OVERLAY_WIDTH, height = wide ? OVERLAY_WIDE_HEIGHT : OVERLAY_HEIGHT;
     const char *layout = wide ? "scale=1440:1080:flags=lanczos,pad=1920:1080:480:0:black[g];[g][o]overlay=0:0"
                               : "scale=640:480:flags=lanczos,pad=640:740:0:0:black[g];[g][o]overlay=0:480";
-    char dump_q[QUOTED_SIZE], dsp_q[QUOTED_SIZE], dtk_q[QUOTED_SIZE], out_q[QUOTED_SIZE], command[8 * QUOTED_SIZE];
+    char ffmpeg_q[QUOTED_SIZE], dump_q[QUOTED_SIZE], dsp_q[QUOTED_SIZE], dtk_q[QUOTED_SIZE], out_q[QUOTED_SIZE];
+    char command[8 * QUOTED_SIZE];
+    ffmpeg_program(ffmpeg_q);
     if (!quote(dump_q, dump) || !quote(dsp_q, dsp) || !quote(dtk_q, dtk) || !quote(out_q, out_path))
         return "a path contains characters that can't be passed to ffmpeg";
     if (snprintf(command, sizeof command,
-                 "ffmpeg -loglevel error -y -i %s -f rawvideo -pix_fmt rgba -s %dx%d -r 60 -i - "
+                 "%s -loglevel error -y -i %s -f rawvideo -pix_fmt rgba -s %dx%d -r 60 -i - "
                  "-i %s -i %s "
                  "-filter_complex \"[1]settb=1/60,setpts=N,tpad=start=%d:start_mode=clone:stop=-1:stop_mode=clone[o];"
                  "[0]select='gte(t\\,%.6f)',settb=1/60,setpts=N,%s,format=yuv420p[v];"
                  "[2][3]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.9,atrim=start=%.6f,asetpts=PTS-STARTPTS,"
                  "atempo=%.9f,apad,atrim=duration=%.6f[a]\" "
                  "-map [v] -map [a] -frames:v %d -r 60 -c:v libx264 -crf 18 -c:a aac -b:a 192k %s",
-                 dump_q, width, height, dsp_q, dtk_q, ready_frames, start, layout, start, 60.0 / VI_RATE,
+                 ffmpeg_q, dump_q, width, height, dsp_q, dtk_q, ready_frames, start, layout, start, 60.0 / VI_RATE,
                  frames / 60.0, frames, out_q) >= (int)sizeof command)
         return "ffmpeg command is too long";
     uint8_t *pixels = malloc((size_t)width * height * 4);
@@ -806,11 +821,13 @@ void video_remove_dir(const char *work)
 
 const char *video_combine(const char *const *paths, int count, const char *out_path)
 {
-    char out_q[QUOTED_SIZE], command[2 * QUOTED_SIZE];
+    char ffmpeg_q[QUOTED_SIZE], out_q[QUOTED_SIZE], command[3 * QUOTED_SIZE];
     if (count < 1) return "no videos to combine";
+    ffmpeg_program(ffmpeg_q);
     if (!quote(out_q, out_path)) return "the output path contains characters that can't be passed to ffmpeg";
     if (snprintf(command, sizeof command,
-                 "ffmpeg -loglevel error -y -f concat -safe 0 -protocol_whitelist file,pipe,fd -i - -c copy %s", out_q) >=
+                 "%s -loglevel error -y -f concat -safe 0 -protocol_whitelist file,pipe,fd -i - -c copy %s", ffmpeg_q,
+                 out_q) >=
         (int)sizeof command)
         return "ffmpeg command is too long";
     FILE *ffmpeg = open_command(command, "w");
