@@ -403,7 +403,7 @@ int viewer_run(Library *library, int open)
         return 1;
     }
     v->library = library;
-    settings_load(library, library->replays.count == 0 && open < 0);
+    settings_load(library);
     settings_save(library);
     browser_init(&v->browser, library);
     v->speed = 2;

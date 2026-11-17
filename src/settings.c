@@ -50,7 +50,7 @@ static int settings_path(char *out, size_t size, int create)
     return snprintf(out, size, "%s/settings.txt", dir) < (int)size;
 }
 
-void settings_load(Library *library, int cards)
+void settings_load(Library *library)
 {
     char path[LIBRARY_PATH_SIZE + 16], line[LIBRARY_PATH_SIZE + 16];
     if (!settings_path(path, sizeof path, 0)) return;
@@ -60,7 +60,7 @@ void settings_load(Library *library, int cards)
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = '\0';
         if (strncmp(line, "disc ", 5) == 0) discs_add(&found, line + 5);
-        else if (cards && strncmp(line, "card ", 5) == 0) library_add(library, line + 5, LIBRARY_CARDS);
+        else if (strncmp(line, "card ", 5) == 0) library_add(library, line + 5, LIBRARY_CARDS);
     }
     fclose(f);
     for (int game = GAME_SMB1; game <= GAME_SMB2; game++) {

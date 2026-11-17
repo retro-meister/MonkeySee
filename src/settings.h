@@ -3,7 +3,7 @@
 
 #include "library.h"
 
-void settings_load(Library *library, int cards);
+void settings_load(Library *library);
 void settings_save(const Library *library);
 
 #endif
