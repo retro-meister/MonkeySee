@@ -801,6 +801,39 @@ static void remove_work_dir(const char *work)
 }
 #endif
 
+const char *video_combine(const char *dir, const char (*names)[VIDEO_NAME_SIZE], int count, const char *out_name)
+{
+    char list_path[PATH_SIZE], out_path[PATH_SIZE], list_q[QUOTED_SIZE], out_q[QUOTED_SIZE], command[4 * QUOTED_SIZE];
+    if (count < 1) return "no videos to combine";
+    if (!join(list_path, dir, "combine.txt") || !join(out_path, dir, out_name)) return "output path is too long";
+    if (!quote(list_q, list_path) || !quote(out_q, out_path))
+        return "a path contains characters that can't be passed to ffmpeg";
+    FILE *f = fopen(list_path, "w");
+    if (!f) return fail("cannot create %s", list_path);
+    for (int i = 0; i < count; i++) {
+        fputs("file '", f);
+        for (const char *c = names[i]; *c; c++) {
+            if (*c == '\'') fputs("'\\''", f);
+            else fputc(*c, f);
+        }
+        fputs("'\n", f);
+    }
+    if (fclose(f) != 0) {
+        remove(list_path);
+        return fail("cannot write %s", list_path);
+    }
+    if (snprintf(command, sizeof command, "ffmpeg -loglevel error -y -f concat -safe 0 -i %s -c copy %s", list_q, out_q) >=
+        (int)sizeof command) {
+        remove(list_path);
+        return "ffmpeg command is too long";
+    }
+    FILE *ffmpeg = open_command(command, "r");
+    int status = ffmpeg ? pclose(ffmpeg) : -1;
+    remove(list_path);
+    if (status != 0) return "ffmpeg could not combine the videos";
+    return NULL;
+}
+
 const char *video_record(const char *iso_path, const Replay *replay, const RecoveredFrame *inputs, int count,
                          int ready_frames, int wide, const char *out_path)
 {

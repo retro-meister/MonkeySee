@@ -39,8 +39,9 @@ static void usage(FILE *out)
             "  video [--stacked] <iso> <card> <replay> <out.mp4>\n"
             "                                  recover inputs and record them in Dolphin\n"
             "                                  (replay = index from list, or a unique label)\n"
-            "  videos [--stacked] <iso> <card> <out-dir>\n"
+            "  videos [--stacked] [--combine] <iso> <card> <out-dir>\n"
             "                                  record every replay on the card, SMB1 then SMB2\n"
+            "                                  (--combine also joins them into <out-dir>/combined.mp4)\n"
             "                                  (iso = a disc image, or a folder holding SMB1 and/or SMB2 discs)\n"
             "\n"
             "Recovered axes are effective values from -60 to 60.\n"
@@ -529,7 +530,7 @@ static int cmd_video(const char *iso_path, const char *card_path, const char *se
     return code;
 }
 
-static int cmd_videos(const char *iso_path, const char *card_path, const char *out_dir, int wide)
+static int cmd_videos(const char *iso_path, const char *card_path, const char *out_dir, int wide, int combine)
 {
     Discs discs;
     if (!find_discs(iso_path, &discs)) return EXIT_ERROR;
@@ -540,6 +541,12 @@ static int cmd_videos(const char *iso_path, const char *card_path, const char *o
     Replay *replays;
     int count = load_replays(card_path, &replays);
     if (count < 0) return EXIT_ERROR;
+    char (*names)[VIDEO_NAME_SIZE] = calloc(count ? (size_t)count : 1, sizeof *names);
+    if (!names) {
+        fprintf(stderr, "monkeysee: out of memory\n");
+        free_replays(replays, count);
+        return EXIT_ERROR;
+    }
     int made = 0, partial = 0, failed = 0, skipped = 0;
     for (int i = 0; i < count; i++) {
         const Replay *r = &replays[i];
@@ -553,22 +560,33 @@ static int cmd_videos(const char *iso_path, const char *card_path, const char *o
             same++;
             if (k <= i) order++;
         }
-        char out_path[4096];
-        if (same > 1)
-            snprintf(out_path, sizeof out_path, "%s/SMB%d-%s_%d.mp4", out_dir, r->game, r->label, order);
-        else
-            snprintf(out_path, sizeof out_path, "%s/SMB%d-%s.mp4", out_dir, r->game, r->label);
+        char name[VIDEO_NAME_SIZE], out_path[4096];
+        if (same > 1) snprintf(name, sizeof name, "SMB%d-%s_%d.mp4", r->game, r->label, order);
+        else snprintf(name, sizeof name, "SMB%d-%s.mp4", r->game, r->label);
+        snprintf(out_path, sizeof out_path, "%s/%s", out_dir, name);
         fprintf(stderr, "[%d/%d] ", i + 1, count);
         int code = record_replay(discs.path[r->game], r, wide, out_path);
         if (code == EXIT_OK) made++;
         else if (code == EXIT_DESYNC) partial++;
         else failed++;
+        if (code == EXIT_OK || code == EXIT_DESYNC) memcpy(names[made + partial - 1], name, sizeof name);
     }
     free_replays(replays, count);
     fprintf(stderr, "%d videos, %d partial, %d failed", made + partial, partial, failed);
     if (skipped) fprintf(stderr, ", %d skipped (no disc for their game)", skipped);
     fprintf(stderr, "\n");
-    return failed ? EXIT_ERROR : partial ? EXIT_DESYNC : EXIT_OK;
+    int code = failed ? EXIT_ERROR : partial ? EXIT_DESYNC : EXIT_OK;
+    if (combine && made + partial > 0) {
+        const char *err = video_combine(out_dir, (const char (*)[VIDEO_NAME_SIZE])names, made + partial, VIDEO_COMBINED_NAME);
+        if (err) {
+            fprintf(stderr, "monkeysee: %s\n", err);
+            code = EXIT_ERROR;
+        } else {
+            fprintf(stderr, "combined: %s/%s\n", out_dir, VIDEO_COMBINED_NAME);
+        }
+    }
+    free(names);
+    return code;
 }
 
 static int cmd_play(const char *iso_path, const char *card_path, const char *selector)
@@ -626,9 +644,16 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "video") == 0 && argc == 6) return cmd_video(argv[2], argv[3], argv[4], argv[5], 1);
     if (strcmp(argv[1], "video") == 0 && argc == 7 && strcmp(argv[2], "--stacked") == 0)
         return cmd_video(argv[3], argv[4], argv[5], argv[6], 0);
-    if (strcmp(argv[1], "videos") == 0 && argc == 5) return cmd_videos(argv[2], argv[3], argv[4], 1);
-    if (strcmp(argv[1], "videos") == 0 && argc == 6 && strcmp(argv[2], "--stacked") == 0)
-        return cmd_videos(argv[3], argv[4], argv[5], 0);
+    if (strcmp(argv[1], "videos") == 0) {
+        int wide = 1, combine = 0, first = 2;
+        for (; first < argc && strncmp(argv[first], "--", 2) == 0; first++) {
+            if (strcmp(argv[first], "--stacked") == 0) wide = 0;
+            else if (strcmp(argv[first], "--combine") == 0) combine = 1;
+            else break;
+        }
+        if (argc - first == 3 && strncmp(argv[first], "--", 2) != 0)
+            return cmd_videos(argv[first], argv[first + 1], argv[first + 2], wide, combine);
+    }
 
     usage(stderr);
     return EXIT_USAGE;
