@@ -435,7 +435,7 @@ static const char *write_user(const Job *job, const char *dir)
                      "[Core]\nCPUThread = False\nCPUCore = %d\nFPRF = True\nSkipIPL = True\nDSPHLE = True\n"
                      "SlotA = 8\nSlotB = 255\nSIDevice0 = 6\nSIDevice1 = 0\nSIDevice2 = 0\nSIDevice3 = 0\n"
                      "EnableCheats = False\n[Analytics]\nEnabled = False\nPermissionAsked = True\n"
-                     "[Interface]\nConfirmStop = False\n[DSP]\nVolume = 0\nBackend = No Audio Output\nDumpAudioSilent = True\n",
+                     "[Interface]\nConfirmStop = False\nUsePanicHandlers = False\n[DSP]\nVolume = 0\nBackend = No Audio Output\nDumpAudioSilent = True\n",
                      DOLPHIN_JIT);
     const char *err;
     if (!join(path, user, "Config/Dolphin.ini")) return "work path is too long";
