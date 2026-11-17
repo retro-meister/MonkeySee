@@ -62,23 +62,25 @@ const char *browser_refresh(Browser *b)
     int keep = b->selected >= 0 && b->selected < b->row_count ? b->rows[b->selected] : -1;
     size_t count = list->count ? (size_t)list->count : 1;
     int *rows = malloc(2 * count * sizeof *rows);
-    int *order = malloc(count * sizeof *order);
+    int sorted = b->order && b->order_count == list->count;
+    int *order = sorted ? b->order : realloc(b->order, count * sizeof *order);
+    if (order) b->order = order;
     int *verified = realloc(b->verified, count * sizeof *verified);
     if (verified) b->verified = verified;
     int *numbers = realloc(b->numbers, count * sizeof *numbers);
     if (numbers) b->numbers = numbers;
     if (!rows || !order || !verified || !numbers) {
         free(rows);
-        free(order);
         return "out of memory";
     }
     for (int i = b->known_count; i < list->count; i++) b->verified[i] = -1;
     b->known_count = list->count;
-    for (int i = 0; i < list->count; i++) {
+    for (int i = sorted ? list->count : 0; i < list->count; i++) {
         int k = i;
         for (; k > 0 && replay_compare(replay_at(b, order[k - 1]), replay_at(b, i)) > 0; k--) order[k] = order[k - 1];
         order[k] = i;
     }
+    b->order_count = list->count;
     int row_count = 0;
     const Replay *previous = NULL;
     for (int i = 0; i < list->count; i++) {
@@ -89,7 +91,6 @@ const char *browser_refresh(Browser *b)
         rows[row_count++] = order[i];
         previous = r;
     }
-    free(order);
     free(b->rows);
     b->rows = rows;
     b->row_count = row_count;
@@ -442,6 +443,7 @@ void browser_free(Browser *b)
 {
     free(b->rows);
     free(b->verified);
+    free(b->order);
     free(b->numbers);
     memset(b, 0, sizeof *b);
 }

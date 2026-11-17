@@ -20,6 +20,8 @@ typedef struct {
     int row_count;
     int *verified;
     int *numbers;
+    int *order;
+    int order_count;
     int known_count;
     int selected;
     int top;
