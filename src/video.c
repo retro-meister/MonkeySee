@@ -28,7 +28,6 @@
 #endif
 
 #include "bytes.h"
-#include "overlay.h"
 #include "video.h"
 
 #ifdef _WIN32
@@ -191,6 +190,7 @@ typedef struct {
     int tab;
     int index;
     int story;
+    const VideoPanel *panel;
 } Job;
 
 typedef struct {
@@ -543,7 +543,7 @@ static const char *find_dump(const char *dir, const char *sub, const char *suffi
 #endif
 }
 
-static const char *exe_dir(char *out)
+const char *video_exe_path(char *out)
 {
 #if defined(__APPLE__)
     uint32_t size = PATH_SIZE;
@@ -556,6 +556,13 @@ static const char *exe_dir(char *out)
     if (n <= 0) return "cannot find the monkeysee executable";
     out[n] = '\0';
 #endif
+    return NULL;
+}
+
+static const char *exe_dir(char *out)
+{
+    const char *err = video_exe_path(out);
+    if (err) return err;
     char *slash = strrchr(out, '/');
 #ifdef _WIN32
     char *back = strrchr(out, '\\');
@@ -637,25 +644,11 @@ static const char *encode_frames(const char *command, int width, int height, int
     return err;
 }
 
-typedef struct {
-    Overlay overlay;
-    const char *label;
-    const RecoveredFrame *inputs;
-    int count;
-} InputsVideo;
-
-static const char *draw_inputs(void *data, int frame, uint8_t *pixels)
-{
-    const InputsVideo *v = data;
-    overlay_draw(&v->overlay, pixels, v->inputs, v->count, frame, v->label);
-    return NULL;
-}
-
-static const char *encode(const Job *job, const char *dump, const char *dsp, const char *dtk, double start,
-                          const RecoveredFrame *inputs, int count, int ready_frames, int wide, const char *out_path)
+static const char *encode(const Job *job, const char *dump, const char *dsp, const char *dtk, double start, int count,
+                          int ready_frames, int wide, const char *out_path)
 {
     int frames = ready_frames + count + TAIL_FRAMES;
-    int width = wide ? OVERLAY_WIDE_WIDTH : OVERLAY_WIDTH, height = wide ? OVERLAY_WIDE_HEIGHT : OVERLAY_HEIGHT;
+    int width = job->panel->width, height = job->panel->height;
     const char *layout = wide ? "scale=1440:1080:flags=lanczos,pad=1920:1080:480:0:black[g];[g][o]overlay=0:0"
                               : "scale=640:480:flags=lanczos,pad=640:740:0:0:black[g];[g][o]overlay=0:480";
     char ffmpeg_q[QUOTED_SIZE], dump_q[QUOTED_SIZE], dsp_q[QUOTED_SIZE], dtk_q[QUOTED_SIZE], out_q[QUOTED_SIZE];
@@ -664,7 +657,7 @@ static const char *encode(const Job *job, const char *dump, const char *dsp, con
     if (!quote(dump_q, dump) || !quote(dsp_q, dsp) || !quote(dtk_q, dtk) || !quote(out_q, out_path))
         return "a path contains characters that can't be passed to ffmpeg";
     if (snprintf(command, sizeof command,
-                 "%s -loglevel error -y -i %s -f rawvideo -pix_fmt rgba -s %dx%d -r 60 -i - "
+                 "%s -loglevel error -y -i %s -f rawvideo -pix_fmt rgb0 -s %dx%d -r 60 -i - "
                  "-i %s -i %s "
                  "-filter_complex \"[1]settb=1/60,setpts=N,tpad=start=%d:start_mode=clone:stop=-1:stop_mode=clone[o];"
                  "[0]select='gte(t\\,%.6f)',settb=1/60,setpts=N,%s,format=yuv420p[v];"
@@ -674,11 +667,7 @@ static const char *encode(const Job *job, const char *dump, const char *dsp, con
                  ffmpeg_q, dump_q, width, height, dsp_q, dtk_q, ready_frames, start, layout, start, 60.0 / VI_RATE,
                  frames / 60.0, frames, out_q) >= (int)sizeof command)
         return "ffmpeg command is too long";
-    InputsVideo v = {.label = job->replay->label, .inputs = inputs, .count = count};
-    const char *err = overlay_init(&v.overlay, wide, inputs, count);
-    if (!err) err = encode_frames(command, width, height, count, draw_inputs, &v, out_path);
-    overlay_free(&v.overlay);
-    return err;
+    return encode_frames(command, width, height, count, job->panel->draw, job->panel->data, out_path);
 }
 
 static const char *record(const Job *job, const RecoveredFrame *inputs, int count, int ready_frames, int wide,
@@ -712,7 +701,7 @@ static const char *record(const Job *job, const RecoveredFrame *inputs, int coun
     if ((err = find_dump(job->work, "User/Dump/Frames", "." DUMP_FORMAT, dump))) return err;
     if ((err = find_dump(job->work, "User/Dump/Audio", "_dspdump.wav", dsp))) return err;
     if ((err = find_dump(job->work, "User/Dump/Audio", "_dtkdump.wav", dtk))) return err;
-    return encode(job, dump, dsp, dtk, (skip - 0.5) / VI_RATE, inputs, count, ready_frames, wide, out_path);
+    return encode(job, dump, dsp, dtk, (skip - 0.5) / VI_RATE, count, ready_frames, wide, out_path);
 }
 
 static void put_be16(uint8_t *p, uint16_t n)
@@ -883,7 +872,7 @@ const char *video_combine(const char *const *paths, int count, const char *out_p
 }
 
 const char *video_record(const char *iso_path, const Replay *replay, const RecoveredFrame *inputs, int count,
-                         int ready_frames, int wide, const char *out_path)
+                         int ready_frames, int wide, const VideoPanel *panel, const char *out_path)
 {
     static uint8_t gci[SMB1_SAVE_SIZE];
     char dolphin[PATH_SIZE], dir[PATH_SIZE], work[PATH_SIZE];
@@ -904,6 +893,7 @@ const char *video_record(const char *iso_path, const Replay *replay, const Recov
     job.replay = replay;
     job.dolphin = dolphin;
     job.iso = iso_path;
+    job.panel = panel;
     job.save = gci;
     memset(gci, 0, sizeof gci);
     err = replay->game == GAME_SMB1 ? make_smb1_save(&job, gci) : make_smb2_save(&job, gci);
@@ -922,18 +912,9 @@ const char *video_encode(int width, int height, int frames, VideoDraw draw, void
     ffmpeg_program(ffmpeg_q);
     if (!quote(out_q, out_path)) return "the output path contains characters that can't be passed to ffmpeg";
     if (snprintf(command, sizeof command,
-                 "%s -loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -r 60 -i - "
+                 "%s -loglevel error -y -f rawvideo -pix_fmt rgb0 -s %dx%d -r 60 -i - "
                  "-c:v libx264 -crf 18 -pix_fmt yuv420p %s",
                  ffmpeg_q, width, height, out_q) >= (int)sizeof command)
         return "ffmpeg command is too long";
     return encode_frames(command, width, height, frames, draw, data, out_path);
-}
-
-const char *video_inputs(const Replay *replay, const RecoveredFrame *inputs, int count, int wide, const char *out_path)
-{
-    InputsVideo v = {.label = replay->label, .inputs = inputs, .count = count};
-    const char *err = overlay_init(&v.overlay, wide, inputs, count);
-    if (!err) err = video_encode(v.overlay.width, v.overlay.height, count, draw_inputs, &v, out_path);
-    overlay_free(&v.overlay);
-    return err;
 }

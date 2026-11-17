@@ -3,38 +3,212 @@
 
 #include "sokol_app.h"
 #include "sokol_log.h"
+#include "browser.h"
+#include "native.h"
 #include "render.h"
+#include "settings.h"
+#include "ui.h"
 #include "sokol_glue.h"
 #include "viewer.h"
+#ifndef __EMSCRIPTEN__
+#include "export.h"
+#define VIEWER_EXPORT
+#endif
 
 typedef struct {
+    Library *library;
+    Browser browser;
     Playback *playback;
+    Panel panel;
     Renderer renderer;
     PlaybackState saved;
     double accumulator;
     int speed;
     int paused;
-    int wireframe;
     int initialized;
+    int failed;
+    int pending;
+    int pending_shown;
+    int seek_target;
+    int dialog;
+    int dialog_kinds;
+    Ui ui;
     const char *error;
     const char *notice;
+    char status[LIBRARY_PATH_SIZE + 128];
+    char export_label[64];
+#ifdef VIEWER_EXPORT
+    Export export;
+#endif
 } Viewer;
 
 static const float speeds[] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f};
 
+static void set_status(Viewer *v, const char *text)
+{
+    snprintf(v->status, sizeof v->status, "%s", text ? text : "");
+}
+
+static void close_playback(Viewer *v)
+{
+    v->seek_target = 0;
+    if (!v->playback) return;
+    panel_free(&v->panel);
+    playback_free_state(&v->saved);
+    playback_free(v->playback);
+    free(v->playback);
+    v->playback = NULL;
+}
+
+static void open_replay(Viewer *v, int index)
+{
+    const Replay *r = &v->library->replays.items[index];
+    if (!v->library->discs.score[r->game]) {
+        snprintf(v->status, sizeof v->status, "NO SMB%d DISC IMAGE", r->game);
+        return;
+    }
+    Playback *p = calloc(1, sizeof *p);
+    const char *err = p ? playback_load(v->library->discs.path[r->game], r, p) : "out of memory";
+    if (err) {
+        free(p);
+        set_status(v, err);
+        return;
+    }
+    err = renderer_stage(&v->renderer, &p->session.stage);
+    if (!err) err = playback_seek(p, 1);
+    if (!err) err = panel_init(&v->panel, p->inputs, p->verified);
+    if (err) {
+        panel_free(&v->panel);
+        playback_free(p);
+        free(p);
+        set_status(v, err);
+        return;
+    }
+    browser_set_verified(&v->browser, index, p->verified);
+    set_status(v, NULL);
+    v->playback = p;
+    v->paused = 0;
+    v->accumulator = 0;
+    v->error = NULL;
+    v->notice = NULL;
+}
+
 static void viewer_init(void *data)
 {
     Viewer *v = data;
-    v->error = renderer_init(&v->renderer, &v->playback->session.stage, sglue_environment());
-    v->initialized = !v->error;
-    if (v->error) { fprintf(stderr, "monkeysee: %s\n", v->error); sapp_request_quit(); }
+    native_maximize();
+    const char *err = renderer_init(&v->renderer, sglue_environment());
+    if (!err) err = browser_refresh(&v->browser);
+    v->initialized = !err;
+    if (err) {
+        v->failed = 1;
+        fprintf(stderr, "monkeysee: %s\n", err);
+        sapp_request_quit();
+    }
 }
 
-static void viewer_frame(void *data)
+static const char *update_export(Viewer *v)
+{
+#ifdef VIEWER_EXPORT
+    if (export_finished(&v->export)) {
+        set_status(v, v->export.message);
+        v->notice = v->export.message;
+    }
+    if (!v->export.running) return "EXPORT ALL TO VIDEO";
+    if (sapp_frame_count() % 30 == 0) export_progress(&v->export);
+    snprintf(v->export_label, sizeof v->export_label, "RECORDING %s", v->export.progress);
+    return v->export_label;
+#else
+    (void)v;
+    return NULL;
+#endif
+}
+
+static void clear_library(Viewer *v, int game)
+{
+    if (game) library_clear_disc(v->library, game);
+    else {
+        library_clear_cards(v->library);
+        v->browser.known_count = 0;
+        v->browser.selected = -1;
+    }
+    settings_save(v->library);
+    set_status(v, NULL);
+    const char *err = browser_refresh(&v->browser);
+    if (err) set_status(v, err);
+}
+
+#ifdef VIEWER_EXPORT
+static void export_chosen(void *data, const char *path)
 {
     Viewer *v = data;
-    if (!v->initialized) return;
+    v->dialog = 0;
+    if (!path || !v->playback) return;
+    const Replay *r = &v->playback->replay;
+    const char *args[] = {"video", "--source", "dolphin", v->library->discs.path[r->game], v->library->sources[r->source],
+                          r->name};
+    v->notice = export_start(&v->export, args, 6, path);
+}
+
+static void export_all_chosen(void *data, const char *path)
+{
+    Viewer *v = data;
+    v->dialog = 0;
+    if (!path) return;
+    const char *args[EXPORT_MAX_ARGS];
+    int n = 0;
+    args[n++] = "videos";
+    args[n++] = "--source";
+    args[n++] = "dolphin";
+    args[n++] = "--combine";
+    for (int game = GAME_SMB1; game <= GAME_SMB2; game++)
+        if (v->library->discs.score[game]) args[n++] = v->library->discs.path[game];
+    for (int i = 0; i < v->library->source_count && n < EXPORT_MAX_ARGS - 3; i++) args[n++] = v->library->sources[i];
+    const char *err = export_start(&v->export, args, n, path);
+    set_status(v, err ? err : NULL);
+}
+
+static void start_export_all(Viewer *v)
+{
+    if (v->dialog || v->export.running) return;
+    if (!v->library->replays.count) {
+        set_status(v, "NO REPLAYS LOADED");
+        return;
+    }
+    v->dialog = 1;
+    if (native_save("MonkeySee.mp4", export_all_chosen, v) == NATIVE_UNSUPPORTED) {
+        v->dialog = 0;
+        set_status(v, "NO SAVE DIALOG ON THIS PLATFORM");
+    }
+}
+#endif
+
+static void start_export(Viewer *v)
+{
+#ifdef VIEWER_EXPORT
     Playback *p = v->playback;
+    if (v->dialog || v->export.running) return;
+    char name[64];
+    snprintf(name, sizeof name, "SMB%d-%s.mp4", p->replay.game, p->replay.label);
+    v->paused = 1;
+    v->dialog = 1;
+    if (native_save(name, export_chosen, v) == NATIVE_UNSUPPORTED) {
+        v->dialog = 0;
+        v->notice = "NO SAVE DIALOG ON THIS PLATFORM";
+    }
+#else
+    (void)v;
+#endif
+}
+
+static void playback_frame(Viewer *v)
+{
+    Playback *p = v->playback;
+    if (v->seek_target > 0 && !v->error) {
+        if (v->seek_target != p->next_frame) v->error = playback_seek(p, v->seek_target);
+        v->seek_target = 0;
+        v->accumulator = 0;
+    }
     if (!v->paused && !v->error) {
         double elapsed = sapp_frame_duration();
         if (elapsed > 0.25) elapsed = 0.25;
@@ -45,16 +219,100 @@ static void viewer_frame(void *data)
         }
         if (v->error || p->next_frame == p->verified) v->paused = 1;
     }
-    const char *err = renderer_frame(&v->renderer, p, v->paused, speeds[v->speed], v->wireframe, v->error, v->notice,
+    const char *err = renderer_frame(&v->renderer, p, &v->panel, v->paused, speeds[v->speed], v->error, v->notice,
                                      v->saved.saved ? v->saved.next_frame - 1 : -1);
     if (err) { v->error = err; v->paused = 1; }
+    float *seek = v->renderer.seek, value = p->verified > 1 ? (float)(p->next_frame - 1) / (float)(p->verified - 1) : 1;
+    if (value < 0) value = 0;
+    if (ui_slider(&v->ui, 1, seek[0], seek[1], seek[2], seek[3], &value)) {
+        v->paused = 1;
+        v->seek_target = 1 + (int)(value * (float)(p->verified - 1) + 0.5f);
+    }
+#ifdef VIEWER_EXPORT
+    float *button = v->renderer.button;
+    const char *label = v->export.running ? "RECORDING IN DOLPHIN..." : "EXPORT VIDEO";
+    if (ui_button(&v->ui, button[0], button[1], button[2], button[3], v->renderer.panel_cell, label)) start_export(v);
+#endif
 }
 
-static void viewer_event(const sapp_event *event, void *data)
+static void open_files(Viewer *v, int kind);
+
+static void viewer_frame(void *data)
 {
     Viewer *v = data;
-    if (event->type == SAPP_EVENTTYPE_UNFOCUSED) { v->paused = 1; v->accumulator = 0; }
-    if (event->type != SAPP_EVENTTYPE_KEY_DOWN || !v->initialized) return;
+    if (!v->initialized) return;
+    const char *export_label = update_export(v);
+    if (v->pending >= 0 && v->pending_shown) {
+        int index = v->pending;
+        v->pending = -1;
+        open_replay(v, index);
+    }
+    v->pending_shown = v->pending >= 0;
+    if (v->playback) {
+        playback_frame(v);
+    } else {
+        int action = browser_draw(&v->browser, &v->renderer, &v->ui, v->status[0] ? v->status : NULL, export_label);
+        if (action == BROWSER_OPEN_CARDS) open_files(v, NATIVE_CARDS);
+        else if (action == BROWSER_OPEN_DISCS) open_files(v, NATIVE_DISCS);
+        else if (action == BROWSER_CLEAR_CARDS) clear_library(v, 0);
+        else if (action == BROWSER_CLEAR_DISC(GAME_SMB1)) clear_library(v, GAME_SMB1);
+        else if (action == BROWSER_CLEAR_DISC(GAME_SMB2)) clear_library(v, GAME_SMB2);
+#ifdef VIEWER_EXPORT
+        else if (action == BROWSER_EXPORT_ALL) start_export_all(v);
+#endif
+        else if (action >= 0 && v->pending < 0) {
+            v->pending = action;
+            snprintf(v->status, sizeof v->status, "LOADING %s", v->library->replays.items[action].label);
+        }
+    }
+    renderer_present(&v->renderer);
+    ui_end_frame(&v->ui);
+}
+
+static void add_path(Viewer *v, const char *path, int kinds)
+{
+    const char *err = library_add(v->library, path, kinds);
+    if (err) set_status(v, err);
+}
+
+static void added(Viewer *v)
+{
+    settings_save(v->library);
+    const char *err = browser_refresh(&v->browser);
+    if (err) set_status(v, err);
+}
+
+static void drop_files(Viewer *v)
+{
+    set_status(v, NULL);
+    for (int i = 0; i < sapp_get_num_dropped_files(); i++) add_path(v, sapp_get_dropped_file_path(i), LIBRARY_DISCS | LIBRARY_CARDS);
+    added(v);
+}
+
+static void files_chosen(void *data, char (*paths)[LIBRARY_PATH_SIZE], int count)
+{
+    Viewer *v = data;
+    v->dialog = 0;
+    if (count == 0) return;
+    set_status(v, NULL);
+    for (int i = 0; i < count; i++) add_path(v, paths[i], v->dialog_kinds);
+    added(v);
+}
+
+static void open_files(Viewer *v, int kind)
+{
+    if (v->dialog) return;
+    v->dialog = 1;
+    v->dialog_kinds = kind == NATIVE_DISCS ? LIBRARY_DISCS : LIBRARY_CARDS;
+    if (native_open(kind, files_chosen, v) == NATIVE_UNSUPPORTED) {
+        v->dialog = 0;
+        set_status(v, "NO FILE PICKER ON THIS PLATFORM; DROP FILES ON THE WINDOW");
+    }
+}
+
+static void playback_event(Viewer *v, const sapp_event *event)
+{
+    if (event->type != SAPP_EVENTTYPE_KEY_DOWN) return;
     if (event->key_repeat && event->key_code != SAPP_KEYCODE_LEFT && event->key_code != SAPP_KEYCODE_RIGHT) return;
     if (event->key_code != SAPP_KEYCODE_F5 && event->key_code != SAPP_KEYCODE_F9) v->notice = NULL;
     Playback *p = v->playback;
@@ -83,8 +341,14 @@ static void viewer_event(const sapp_event *event, void *data)
     case SAPP_KEYCODE_END: target = p->verified; v->paused = 1; break;
     case SAPP_KEYCODE_COMMA: if (v->speed > 0) v->speed--; break;
     case SAPP_KEYCODE_PERIOD: if (v->speed < 4) v->speed++; break;
-    case SAPP_KEYCODE_W: v->wireframe = !v->wireframe; break;
-    case SAPP_KEYCODE_ESCAPE: sapp_request_quit(); break;
+    case SAPP_KEYCODE_V:
+        start_export(v);
+        sapp_consume_event();
+        return;
+    case SAPP_KEYCODE_ESCAPE:
+        close_playback(v);
+        sapp_consume_event();
+        return;
     default: return;
     }
     v->accumulator = 0;
@@ -93,29 +357,61 @@ static void viewer_event(const sapp_event *event, void *data)
     sapp_consume_event();
 }
 
+static void viewer_event(const sapp_event *event, void *data)
+{
+    Viewer *v = data;
+    if (!v->initialized) return;
+    if (event->type == SAPP_EVENTTYPE_UNFOCUSED) { v->paused = 1; v->accumulator = 0; }
+    ui_event(&v->ui, event);
+    if (event->type == SAPP_EVENTTYPE_FILES_DROPPED) {
+        drop_files(v);
+        return;
+    }
+    if (v->playback) {
+        playback_event(v, event);
+        return;
+    }
+    if (v->pending >= 0) return;
+    int result = browser_event(&v->browser, event);
+    if (result == BROWSER_QUIT) sapp_request_quit();
+    else if (result >= 0) {
+        v->pending = result;
+        snprintf(v->status, sizeof v->status, "LOADING %s", v->library->replays.items[result].label);
+    }
+}
+
 static void viewer_cleanup(void *data)
 {
     Viewer *v = data;
+    close_playback(v);
     renderer_free(&v->renderer);
-    playback_free_state(&v->saved);
-    playback_free(v->playback);
-    free(v->playback);
+    browser_free(&v->browser);
+    library_free(v->library);
+    free(v->library);
 #ifdef __EMSCRIPTEN__
     free(v);
 #endif
 }
 
-int viewer_run(Playback *playback)
+int viewer_run(Library *library, int open)
 {
     Viewer *v = calloc(1, sizeof *v);
-    const char *err = v ? playback_seek(playback, 1) : "out of memory";
-    if (err) {
-        fprintf(stderr, "monkeysee: %s\n", err);
-        playback_free(playback); free(playback); free(v);
+    if (!v) {
+        fprintf(stderr, "monkeysee: out of memory\n");
+        library_free(library);
+        free(library);
         return 1;
     }
-    v->playback = playback;
+    v->library = library;
+    settings_load(library, library->replays.count == 0 && open < 0);
+    settings_save(library);
+    browser_init(&v->browser, library);
     v->speed = 2;
+    v->pending = open;
+#ifdef VIEWER_EXPORT
+    v->renderer.export_button = 1;
+#endif
+    if (open >= 0) snprintf(v->status, sizeof v->status, "LOADING %s", library->replays.items[open].label);
     sapp_desc desc = {
         .user_data = v,
         .init_userdata_cb = viewer_init,
@@ -125,6 +421,9 @@ int viewer_run(Playback *playback)
         .width = 1280, .height = 720,
         .sample_count = 4,
         .high_dpi = true,
+        .enable_dragndrop = true,
+        .max_dropped_files = 16,
+        .max_dropped_file_path_length = LIBRARY_PATH_SIZE,
         .window_title = "MonkeySee",
         .logger.func = slog_func,
     };
@@ -132,7 +431,7 @@ int viewer_run(Playback *playback)
 #ifdef __EMSCRIPTEN__
     return 0;
 #else
-    int code = v->error ? 1 : 0;
+    int code = v->failed ? 1 : 0;
     free(v);
     return code;
 #endif

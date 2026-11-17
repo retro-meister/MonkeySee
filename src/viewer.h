@@ -1,8 +1,8 @@
 #ifndef MONKEYSEE_VIEWER_H
 #define MONKEYSEE_VIEWER_H
 
-#include "playback.h"
+#include "library.h"
 
-int viewer_run(Playback *playback);
+int viewer_run(Library *library, int open);
 
 #endif

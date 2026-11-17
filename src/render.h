@@ -5,6 +5,8 @@
 #include "util/sokol_gl.h"
 #include "util/sokol_debugtext.h"
 #include "playback.h"
+#include "offscreen.h"
+#include "panel.h"
 
 typedef struct {
     Vec *vertices;
@@ -15,6 +17,11 @@ typedef struct {
 typedef struct {
     RenderMesh *meshes;
     int mesh_count;
+    int max_vertices;
+    int export_button;
+    float panel_cell;
+    float button[4];
+    float seek[4];
     int initialized;
     const char *error;
     sgl_pipeline scene;
@@ -22,11 +29,29 @@ typedef struct {
     sdtx_context hud;
 } Renderer;
 
-const char *renderer_init(Renderer *renderer, const Stage *stage, sg_environment environment);
+#define RENDER_BASE_VERTICES 262144
+
+const char *renderer_init(Renderer *renderer, sg_environment environment);
+const char *renderer_stage(Renderer *renderer, const Stage *stage);
+void renderer_present(Renderer *renderer);
 void renderer_free(Renderer *renderer);
 const char *render_video(Playback *playback, int wide, const char *out_path);
-void renderer_scene(Renderer *renderer, const Playback *playback, int x, int y, int width, int height, int wireframe);
-const char *renderer_frame(Renderer *renderer, const Playback *playback, int paused, float speed, int wireframe,
-                     const char *error, const char *notice, int saved_frame);
+void renderer_scene(Renderer *renderer, const Playback *playback, int x, int y, int width, int height);
+const char *renderer_frame(Renderer *renderer, const Playback *playback, const Panel *panel, int paused, float speed,
+                           const char *error, const char *notice, int saved_frame);
+
+typedef struct {
+    Renderer renderer;
+    Offscreen offscreen;
+    Panel panel;
+    const char *label;
+    int tall;
+    int width;
+    int height;
+} PanelVideo;
+
+const char *panel_video_init(PanelVideo *video, int wide, const char *label, const RecoveredFrame *inputs, int count);
+const char *panel_video_frame(void *data, int frame, uint8_t *pixels);
+void panel_video_free(PanelVideo *video);
 
 #endif
