@@ -15,7 +15,7 @@ env:
 
 jobs:
   macos:
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64, monkeysee]
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
@@ -32,13 +32,14 @@ jobs:
         id: deps
         uses: actions/cache@v4
         with:
-          path: ~/deps
+          path: ${{ runner.tool_cache }}/monkeysee-deps
           key: macos-arm64-${{ env.FFMPEG_REF }}-x264-${{ env.X264_REF }}-${{ env.DEPS_CACHE }}
 
       - name: Build x264 and ffmpeg
         if: steps.deps.outputs.cache-hit != 'true'
         run: |
-          DEPS=$HOME/deps
+          DEPS=$RUNNER_TOOL_CACHE/monkeysee-deps
+          rm -rf x264 ffmpeg "$DEPS"
           git clone --depth 1 --branch "$X264_REF" https://code.videolan.org/videolan/x264.git x264
           (cd x264 && ./configure --prefix="$DEPS" --enable-static --disable-cli --enable-pic && make -j"$(sysctl -n hw.ncpu)" && make install)
           git clone --depth 1 --branch "$FFMPEG_REF" https://git.ffmpeg.org/ffmpeg.git ffmpeg
@@ -55,7 +56,7 @@ jobs:
 
       - name: Build
         run: |
-          DEPS=$HOME/deps
+          DEPS=$RUNNER_TOOL_CACHE/monkeysee-deps
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMONKEYSEE_DOLPHIN=ON \
             "-DDOLPHIN_CMAKE_ARGS=-DUSE_SYSTEM_LIBS=OFF;-DCMAKE_PREFIX_PATH=$DEPS;-DCMAKE_EXE_LINKER_FLAGS=-L$DEPS/lib -lx264 -lz;-DENABLE_VULKAN=OFF;-DENABLE_LLVM=OFF;-DENABLE_CUBEB=OFF;-DENABLE_SDL=OFF;-DUSE_MGBA=OFF;-DUSE_UPNP=OFF;-DMACOS_CODE_SIGNING=OFF"
           cmake --build build --target dolphin
@@ -67,10 +68,10 @@ jobs:
           [ "$GITHUB_REF_TYPE" = tag ] || VERSION=dev-${GITHUB_SHA::7}
           PKG=monkeysee-$VERSION-macos-arm64
           mkdir -p "$PKG/licenses"
-          cp build/monkeysee build/dolphin-emu-nogui "$HOME/deps/bin/ffmpeg" "$PKG/"
+          cp build/monkeysee build/dolphin-emu-nogui "$RUNNER_TOOL_CACHE/monkeysee-deps/bin/ffmpeg" "$PKG/"
           cp third_party/dolphin/COPYING "$PKG/licenses/dolphin-COPYING"
           cp third_party/sokol/LICENSE "$PKG/licenses/sokol-LICENSE"
-          cp "$HOME"/deps/licenses/* "$PKG/licenses/"
+          cp "$RUNNER_TOOL_CACHE"/monkeysee-deps/licenses/* "$PKG/licenses/"
           for f in monkeysee dolphin-emu-nogui ffmpeg; do
             if otool -L "$PKG/$f" | grep -E "/opt/homebrew|/usr/local"; then echo "$f links non-system libraries"; exit 1; fi
             codesign --force -s - "$PKG/$f"
