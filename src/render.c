@@ -510,8 +510,7 @@ const char *render_video(Playback *p, int wide, const char *out_path)
         height = scene_height + v.panel_height;
     }
     sg_environment environment;
-    const char *err = playback_seek(p, 0);
-    if (!err) err = offscreen_environment(&v.offscreen, VIDEO_SAMPLES, &environment);
+    const char *err = offscreen_environment(&v.offscreen, VIDEO_SAMPLES, &environment);
     if (!err) err = renderer_init(&v.renderer, &p->session.stage, environment);
     if (!err) err = offscreen_targets(&v.offscreen, scene_width, scene_height);
     if (!err) err = overlay_init(&v.overlay, wide, p->inputs, p->verified);
