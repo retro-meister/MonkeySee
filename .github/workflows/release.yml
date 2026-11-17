@@ -101,21 +101,40 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      DOLPHIN_ARGS: -DCMAKE_C_COMPILER=cl;-DCMAKE_CXX_COMPILER=cl;-DENABLE_LLVM=OFF;-DENABLE_SDL=OFF;-DUSE_MGBA=OFF;-DUSE_UPNP=OFF
     steps:
       - uses: actions/checkout@v4
+
+      - name: Dolphin key
+        id: dolphin
+        run: echo "key=windows-${{ matrix.arch }}-$(git rev-parse HEAD:third_party/dolphin)-$(echo "$DOLPHIN_ARGS" | sha1sum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Dolphin
+        id: dolphin-cache
+        uses: actions/cache@v4
         with:
-          submodules: recursive
+          path: dolphin-bin
+          key: ${{ steps.dolphin.outputs.key }}
 
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.arch }}
 
+      - name: Build Dolphin
+        if: steps.dolphin-cache.outputs.cache-hit != 'true'
+        run: |
+          git submodule update --init --recursive --depth 1 third_party/dolphin
+          cmake -S . -B build-dolphin -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl \
+            -DMONKEYSEE_DOLPHIN=ON "-DDOLPHIN_CMAKE_ARGS=$DOLPHIN_ARGS"
+          cmake --build build-dolphin --target dolphin
+          mkdir -p dolphin-bin
+          cp build-dolphin/DolphinNoGUI.exe third_party/dolphin/COPYING dolphin-bin/
+          cp -r third_party/dolphin/Data/Sys dolphin-bin/Sys
+
       - name: Build
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl \
-            -DMONKEYSEE_DOLPHIN=ON \
-            "-DDOLPHIN_CMAKE_ARGS=-DCMAKE_C_COMPILER=cl;-DCMAKE_CXX_COMPILER=cl;-DENABLE_LLVM=OFF;-DENABLE_SDL=OFF;-DUSE_MGBA=OFF;-DUSE_UPNP=OFF"
-          cmake --build build --target dolphin
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
           cmake --build build
 
       - name: ffmpeg
@@ -129,10 +148,10 @@ jobs:
           [ "$GITHUB_REF_TYPE" = tag ] || VERSION=dev-${GITHUB_SHA::7}
           PKG=monkeysee-$VERSION-windows-${{ matrix.arch }}
           mkdir -p "$PKG/licenses"
-          cp build/monkeysee.exe build/DolphinNoGUI.exe ffmpeg-dl/*/bin/ffmpeg.exe "$PKG/"
-          cp -r third_party/dolphin/Data/Sys "$PKG/Sys"
+          cp build/monkeysee.exe dolphin-bin/DolphinNoGUI.exe ffmpeg-dl/*/bin/ffmpeg.exe "$PKG/"
+          cp -r dolphin-bin/Sys "$PKG/Sys"
           cp "$(cygpath -u "$VCToolsRedistDir")"/${{ matrix.arch }}/Microsoft.VC*.CRT/*.dll "$PKG/"
-          cp third_party/dolphin/COPYING "$PKG/licenses/dolphin-COPYING"
+          cp dolphin-bin/COPYING "$PKG/licenses/dolphin-COPYING"
           cp third_party/sokol/LICENSE "$PKG/licenses/sokol-LICENSE"
           cp ffmpeg-dl/*/LICENSE.txt "$PKG/licenses/ffmpeg-LICENSE.txt"
           "$PKG/ffmpeg.exe" -hide_banner -version | head -1
