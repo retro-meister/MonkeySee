@@ -284,13 +284,12 @@ static void draw_detail(const Browser *b, float x, float y)
     else sdtx_printf("SMB%d  %s", r->game, replay_course(r));
     upper(text, sizeof text, replay_outcome(r));
     format_time(time, sizeof time, r->frame_count);
-    const char *keys[] = {"OUTCOME", "TIME", "FRAMES", "CHARACTER", "SCORE", "CHECKSUM", "INPUTS"};
-    for (int i = 0; i < 7; i++) {
+    const char *keys[] = {"OUTCOME", "TIME", "FRAMES", "CHARACTER", "SCORE", "CHECKSUM"};
+    for (int i = 0; i < 6; i++) {
         text_color(DIM);
         at(x, y + 3 + i);
         sdtx_printf("%-11s", keys[i]);
         text_color(WHITE);
-        int verified = b->verified[b->rows[b->selected]];
         switch (i) {
         case 0: text_color(strcmp(text, "GOAL") == 0 ? BLUE : AMBER); sdtx_puts(text); break;
         case 1: sdtx_puts(time); break;
@@ -301,13 +300,6 @@ static void draw_detail(const Browser *b, float x, float y)
             else sdtx_puts("--");
             break;
         case 5: text_color(r->crc_ok ? WHITE : RED); sdtx_puts(r->crc_ok ? "OK" : "BAD"); break;
-        case 6:
-            if (verified < 0) sdtx_puts("--");
-            else {
-                text_color(verified == r->frame_count ? BLUE : RED);
-                sdtx_printf("%d/%d VERIFIED", verified, r->frame_count);
-            }
-            break;
         }
     }
 }
