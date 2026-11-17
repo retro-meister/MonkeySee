@@ -131,7 +131,7 @@
 
 #define CALIBRATION_SIZE 16
 #define CALIBRATED_PADS 4
-#define PATH_SIZE 4096
+#define PATH_SIZE VIDEO_PATH_SIZE
 #define QUOTED_SIZE (2 * PATH_SIZE)
 #define LOG_TAIL 600
 
@@ -458,8 +458,20 @@ static FILE *open_command(const char *command, const char *mode)
     if (snprintf(wrapped, sizeof wrapped, "\"%s\"", command) >= (int)sizeof wrapped) return NULL;
     return popen(wrapped, mode);
 #else
-    return popen(command, mode);
+    if (mode[0] == 'w') signal(SIGPIPE, SIG_IGN);
+    FILE *f = popen(command, mode);
+    if (!f) signal(SIGPIPE, SIG_DFL);
+    return f;
 #endif
+}
+
+static int close_command(FILE *f)
+{
+    int status = pclose(f);
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_DFL);
+#endif
+    return status;
 }
 
 static const char *run_dolphin(const Job *job, const char *extra, int *watch_frames, int watch_capacity,
@@ -487,7 +499,7 @@ static const char *run_dolphin(const Job *job, const char *extra, int *watch_fra
         else if (sscanf(line, "dump %d", &value) == 1)
             *dump_frame = value;
     }
-    if (pclose(out) != 0) return log_failure("Dolphin failed", log_path);
+    if (close_command(out) != 0) return log_failure("Dolphin failed", log_path);
     return NULL;
 }
 
@@ -601,15 +613,9 @@ static const char *encode(const Job *job, const char *dump, const char *dsp, con
         return "ffmpeg command is too long";
     uint8_t *pixels = malloc((size_t)width * height * 4);
     if (!pixels) return "out of memory";
-#ifndef _WIN32
-    void (*old_sigpipe)(int) = signal(SIGPIPE, SIG_IGN);
-#endif
     FILE *ffmpeg = open_command(command, "w");
     if (!ffmpeg) {
         free(pixels);
-#ifndef _WIN32
-        signal(SIGPIPE, old_sigpipe);
-#endif
         return "cannot run ffmpeg";
     }
     int ok = 1;
@@ -618,10 +624,7 @@ static const char *encode(const Job *job, const char *dump, const char *dsp, con
         ok = fwrite(pixels, 4, (size_t)width * height, ffmpeg) == (size_t)width * height;
     }
     free(pixels);
-    int status = pclose(ffmpeg);
-#ifndef _WIN32
-    signal(SIGPIPE, old_sigpipe);
-#endif
+    int status = close_command(ffmpeg);
     if (status != 0 || !ok) return "ffmpeg failed; is it installed?";
     return NULL;
 }
@@ -748,7 +751,7 @@ static const char *make_smb2_save(Job *job, uint8_t *gci)
 }
 
 #ifdef _WIN32
-static int make_work_dir(char *work)
+int video_temp_dir(char *work)
 {
     char tmp[MAX_PATH + 1];
     DWORD n = GetTempPathA(sizeof tmp, tmp);
@@ -762,7 +765,7 @@ static int make_work_dir(char *work)
     return 0;
 }
 
-static void remove_work_dir(const char *work)
+void video_remove_dir(const char *work)
 {
     char pattern[PATH_SIZE], path[PATH_SIZE];
     WIN32_FIND_DATAA found;
@@ -772,7 +775,7 @@ static void remove_work_dir(const char *work)
         do {
             if (strcmp(found.cFileName, ".") == 0 || strcmp(found.cFileName, "..") == 0) continue;
             if (snprintf(path, sizeof path, "%s\\%s", work, found.cFileName) >= (int)sizeof path) continue;
-            if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_work_dir(path);
+            if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) video_remove_dir(path);
             else DeleteFileA(path);
         } while (FindNextFileA(h, &found));
         FindClose(h);
@@ -788,49 +791,40 @@ static int remove_entry(const char *path, const struct stat *st, int type, struc
     return remove(path);
 }
 
-static int make_work_dir(char *work)
+int video_temp_dir(char *work)
 {
     const char *tmp = getenv("TMPDIR");
     if (snprintf(work, PATH_SIZE, "%s/monkeysee-XXXXXX", tmp && *tmp ? tmp : "/tmp") >= PATH_SIZE) return 0;
     return mkdtemp(work) != NULL;
 }
 
-static void remove_work_dir(const char *work)
+void video_remove_dir(const char *work)
 {
     nftw(work, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
 }
 #endif
 
-const char *video_combine(const char *dir, const char (*names)[VIDEO_NAME_SIZE], int count, const char *out_name)
+const char *video_combine(const char *const *paths, int count, const char *out_path)
 {
-    char list_path[PATH_SIZE], out_path[PATH_SIZE], list_q[QUOTED_SIZE], out_q[QUOTED_SIZE], command[4 * QUOTED_SIZE];
+    char out_q[QUOTED_SIZE], command[2 * QUOTED_SIZE];
     if (count < 1) return "no videos to combine";
-    if (!join(list_path, dir, "combine.txt") || !join(out_path, dir, out_name)) return "output path is too long";
-    if (!quote(list_q, list_path) || !quote(out_q, out_path))
-        return "a path contains characters that can't be passed to ffmpeg";
-    FILE *f = fopen(list_path, "w");
-    if (!f) return fail("cannot create %s", list_path);
-    for (int i = 0; i < count; i++) {
-        fputs("file '", f);
-        for (const char *c = names[i]; *c; c++) {
-            if (*c == '\'') fputs("'\\''", f);
-            else fputc(*c, f);
-        }
-        fputs("'\n", f);
-    }
-    if (fclose(f) != 0) {
-        remove(list_path);
-        return fail("cannot write %s", list_path);
-    }
-    if (snprintf(command, sizeof command, "ffmpeg -loglevel error -y -f concat -safe 0 -i %s -c copy %s", list_q, out_q) >=
-        (int)sizeof command) {
-        remove(list_path);
+    if (!quote(out_q, out_path)) return "the output path contains characters that can't be passed to ffmpeg";
+    if (snprintf(command, sizeof command,
+                 "ffmpeg -loglevel error -y -f concat -safe 0 -protocol_whitelist file,pipe,fd -i - -c copy %s", out_q) >=
+        (int)sizeof command)
         return "ffmpeg command is too long";
+    FILE *ffmpeg = open_command(command, "w");
+    if (!ffmpeg) return "cannot run ffmpeg";
+    for (int i = 0; i < count; i++) {
+        fputs("file 'file:", ffmpeg);
+        for (const char *c = paths[i]; *c; c++) {
+            if (*c == '\'') fputs("'\\''", ffmpeg);
+            else fputc(*c, ffmpeg);
+        }
+        fputs("'\n", ffmpeg);
     }
-    FILE *ffmpeg = open_command(command, "r");
-    int status = ffmpeg ? pclose(ffmpeg) : -1;
-    remove(list_path);
-    if (status != 0) return "ffmpeg could not combine the videos";
+    int ok = !ferror(ffmpeg);
+    if (close_command(ffmpeg) != 0 || !ok) return "ffmpeg could not combine the videos";
     return NULL;
 }
 
@@ -846,6 +840,11 @@ const char *video_record(const char *iso_path, const Replay *replay, const Recov
     if (!f) return fail("bundled Dolphin not found at %s; configure with MONKEYSEE_DOLPHIN=ON and build the dolphin target", dolphin);
     fclose(f);
     if (count < 1) return "no recovered inputs to record";
+    char id[4];
+    f = fopen(iso_path, "rb");
+    int usa = f && fread(id, 1, sizeof id, f) == sizeof id && id[3] == 'E';
+    if (f) fclose(f);
+    if (!usa) return "video export needs a US (NTSC-U) disc";
     Job job = {0};
     job.game = replay->game;
     job.replay = replay;
@@ -855,9 +854,9 @@ const char *video_record(const char *iso_path, const Replay *replay, const Recov
     memset(gci, 0, sizeof gci);
     err = replay->game == GAME_SMB1 ? make_smb1_save(&job, gci) : make_smb2_save(&job, gci);
     if (err) return err;
-    if (!make_work_dir(work)) return "cannot create a temporary work directory";
+    if (!video_temp_dir(work)) return "cannot create a temporary work directory";
     job.work = work;
     err = record(&job, inputs, count, ready_frames, wide, out_path);
-    remove_work_dir(work);
+    video_remove_dir(work);
     return err;
 }
