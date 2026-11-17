@@ -28,6 +28,8 @@ add_library(monkeysee_core STATIC
 
 target_include_directories(monkeysee_core PUBLIC src)
 add_executable(monkeysee src/main.c src/video.c src/overlay.c)
+set(MONKEYSEE_VERSION "dev" CACHE STRING "Build number shown by the CLI and viewer")
+target_compile_definitions(monkeysee PRIVATE MONKEYSEE_VERSION="${MONKEYSEE_VERSION}")
 target_link_libraries(monkeysee PRIVATE monkeysee_core)
 
 if(MSVC)
