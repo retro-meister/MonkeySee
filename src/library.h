@@ -16,6 +16,8 @@ typedef struct {
     Replay *items;
     int count;
     int capacity;
+    char (*cards)[LIBRARY_PATH_SIZE];
+    int card_count;
 } Replays;
 
 typedef struct {

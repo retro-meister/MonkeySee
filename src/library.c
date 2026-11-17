@@ -52,11 +52,21 @@ const char *library_load_card(const char *path, Card *card)
     return error_text;
 }
 
+static void absolute(char *out, const char *path);
+
 static const char *add_card(Replays *replays, const char *path)
 {
     Card card;
     const char *err = library_load_card(path, &card);
     if (err) return err;
+    char (*cards)[LIBRARY_PATH_SIZE] = realloc(replays->cards, (size_t)(replays->card_count + 1) * sizeof *cards);
+    if (!cards) {
+        card_free(&card);
+        return "out of memory";
+    }
+    replays->cards = cards;
+    absolute(replays->cards[replays->card_count], path);
+    int index = replays->card_count++;
     for (int i = 0; i < card.count; i++) {
         if (!replay_game(&card.files[i])) continue;
         if (replays->count == replays->capacity) {
@@ -75,6 +85,7 @@ static const char *add_card(Replays *replays, const char *path)
             fprintf(stderr, "monkeysee: %s: %s: %s\n", path, card.files[i].name, err);
             continue;
         }
+        r->card = index;
         int duplicate = 0;
         for (int k = 0; k < replays->count && !duplicate; k++) {
             const Replay *o = &replays->items[k];
@@ -214,6 +225,7 @@ void replays_free(Replays *replays)
 {
     for (int i = 0; i < replays->count; i++) replay_free(&replays->items[i]);
     free(replays->items);
+    free(replays->cards);
     memset(replays, 0, sizeof *replays);
 }
 

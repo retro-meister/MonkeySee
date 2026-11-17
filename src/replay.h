@@ -48,6 +48,7 @@ typedef struct {
     int truncated_bytes;
     int frame_count;
     int source;
+    int card;
     ReplayFrame *frames;
 } Replay;
 

@@ -145,8 +145,8 @@ static void export_chosen(void *data, const char *path)
     v->dialog = 0;
     if (!path || !v->playback) return;
     const Replay *r = &v->playback->replay;
-    const char *args[] = {"video", "--source", "dolphin", v->library->discs.path[r->game], v->library->sources[r->source],
-                          r->name};
+    const char *args[] = {"video", "--source", "dolphin", v->library->discs.path[r->game],
+                          v->library->replays.cards[r->card], r->name};
     v->notice = export_start(&v->export, args, 6, path);
 }
 
