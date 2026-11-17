@@ -47,6 +47,7 @@ typedef struct {
     int crc_ok;
     int truncated_bytes;
     int frame_count;
+    int source;
     ReplayFrame *frames;
 } Replay;
 
@@ -54,6 +55,8 @@ int replay_game(const CardFile *file);
 const char *replay_parse(const CardFile *file, Replay *replay);
 void replay_free(Replay *replay);
 const char *replay_outcome(const Replay *replay);
+const char *replay_course(const Replay *replay);
+const char *replay_character(const Replay *replay);
 int replay_compare(const Replay *a, const Replay *b);
 
 #endif

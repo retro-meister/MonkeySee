@@ -289,6 +289,19 @@ static int course_rank(const Replay *r)
     return RANK_BEGINNER + r->difficulty * 2 + ((r->flags & REPLAY_EXTRA) ? 1 : 0);
 }
 
+const char *replay_course(const Replay *r)
+{
+    static const char *names[] = {"BEGINNER", "BEGINNER EXTRA", "ADVANCED", "ADVANCED EXTRA", "EXPERT",
+                                  "EXPERT EXTRA", "MASTER", "MASTER EXTRA", "OTHER", "STORY"};
+    return names[course_rank(r) - RANK_BEGINNER];
+}
+
+const char *replay_character(const Replay *r)
+{
+    static const char *names[] = {"AiAi", "MeeMee", "Baby", "GonGon"};
+    return r->character < sizeof names / sizeof names[0] ? names[r->character] : "?";
+}
+
 static int compare_numbers(long a, long b)
 {
     return a < b ? -1 : a > b;
