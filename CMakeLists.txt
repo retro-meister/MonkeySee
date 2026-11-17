@@ -71,7 +71,7 @@ endif()
 
 option(MONKEYSEE_VIEWER "Build the Sokol playback viewer" ON)
 if(MONKEYSEE_VIEWER)
-    target_sources(monkeysee PRIVATE src/viewer.c src/settings.c src/native.c src/render.c src/offscreen.c src/sokol.c)
+    target_sources(monkeysee PRIVATE src/viewer.c src/settings.c src/native.c src/ui.c src/render.c src/offscreen.c src/sokol.c)
     target_include_directories(monkeysee PRIVATE third_party/sokol)
     target_compile_definitions(monkeysee PRIVATE MONKEYSEE_VIEWER SOKOL_NO_ENTRY)
     if(EMSCRIPTEN)
