@@ -9,6 +9,7 @@
 #define SAVE_CRC 0x0
 
 #define HEADER_FLAGS 0x00
+#define HEADER_STAGE_SCORE 0x10
 #define HEADER_TIMER_START 0x18
 #define HEADER_FRAME_COUNT 0x1A
 #define HEADER_TIMER_END 0x1C
@@ -176,6 +177,7 @@ static const char *alloc_frames(Replay *r, int16_t count)
 static void read_common_header(Replay *r, const uint8_t *header)
 {
     r->flags = be16(header + HEADER_FLAGS);
+    r->stage_score = (int32_t)be32(header + HEADER_STAGE_SCORE);
     r->timer_start = (int16_t)be16(header + HEADER_TIMER_START);
     r->timer_end = (int16_t)be16(header + HEADER_TIMER_END);
     r->goal_entered = (int16_t)be16(header + HEADER_GOAL_ENTERED);

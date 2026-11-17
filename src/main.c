@@ -9,6 +9,10 @@
 #include "sim.h"
 #include "stage.h"
 #include "recover.h"
+#include "session.h"
+#ifdef MONKEYSEE_VIEWER
+#include "viewer.h"
+#endif
 
 enum { EXIT_OK = 0, EXIT_ERROR = 1, EXIT_USAGE = 2, EXIT_DESYNC = 3 };
 
@@ -23,6 +27,7 @@ static void usage(FILE *out)
             "  stage <iso> <stage-id>    summarise a stage's data\n"
             "  verify <iso> <card> <replay>    re-simulate a replay and check it frame by frame\n"
             "  recover <iso> <card> <replay>   write verified inputs as CSV to stdout\n"
+            "  play <iso> <card> <replay>      recover inputs and open the playback viewer\n"
             "                                  (replay = index from list, or a unique label)\n"
             "\n"
             "Recovered axes are effective values from -60 to 60.\n"
@@ -275,37 +280,25 @@ static int write_inputs(const RecoveredFrame *frames, int count)
 
 static int run_replay(const char *iso_path, const Replay *r, int recover)
 {
-    Iso iso;
-    const char *err = iso_open(iso_path, &iso);
+    Session session;
+    const char *err = session_load(iso_path, r, &session);
     if (err) {
-        fprintf(stderr, "monkeysee: %s: %s\n", iso_path, err);
-        return EXIT_ERROR;
-    }
-    Stage stage = {0};
-    MotionData motion = {0};
-    err = iso_game(&iso) != r->game ? "the ISO is not the replay's game" : NULL;
-    if (!err) err = stage_load(&iso, r->stage_id, &stage);
-    if (!err && r->game == GAME_SMB2) err = motion_load(&iso, r->character, &motion);
-    iso_close(&iso);
-    if (err) {
-        stage_free(&stage);
         fprintf(stderr, "monkeysee: %s: %s\n", iso_path, err);
         return EXIT_ERROR;
     }
 
     int code = EXIT_ERROR;
-    Sim sim;
+    Sim *sim = &session.sim;
     Mismatch m;
     int verified = 0;
     RecoveredFrame *inputs = NULL;
-    err = sim_init(&sim, r->game, &stage, r->game == GAME_SMB2 ? &motion : NULL);
     if (!err && recover) {
         inputs = calloc(r->frame_count ? (size_t)r->frame_count : 1, sizeof *inputs);
         if (!inputs) err = "out of memory";
     }
     if (!err) {
-        if (recover) err = recover_replay(&sim, r, inputs, &verified, &m);
-        else err = verify_replay(&sim, r, &verified, &m);
+        if (recover) err = recover_replay(sim, r, inputs, &verified, &m);
+        else err = verify_replay(sim, r, &verified, &m);
     }
     if (err) {
         fprintf(stderr, "monkeysee: %s\n", err);
@@ -327,8 +320,7 @@ static int run_replay(const char *iso_path, const Replay *r, int recover)
         }
     }
     free(inputs);
-    sim_free(&sim);
-    stage_free(&stage);
+    session_free(&session);
     return code;
 }
 
@@ -343,6 +335,39 @@ static int cmd_simulate(const char *iso_path, const char *card_path, const char 
     return code;
 }
 
+static int cmd_play(const char *iso_path, const char *card_path, const char *selector)
+{
+#ifdef MONKEYSEE_VIEWER
+    Replay *replays;
+    int count = load_replays(card_path, &replays);
+    if (count < 0) return EXIT_ERROR;
+    int index = select_replay(replays, count, selector);
+    if (index < 0) {
+        free_replays(replays, count);
+        return EXIT_USAGE;
+    }
+    Playback *playback = calloc(1, sizeof *playback);
+    const char *err = playback ? playback_load(iso_path, &replays[index], playback) : "out of memory";
+    free_replays(replays, count);
+    if (err) {
+        fprintf(stderr, "monkeysee: %s\n", err);
+        free(playback);
+        return EXIT_ERROR;
+    }
+    fprintf(stderr, "%s: %d/%d frames recovered and verified\n", playback->replay.label,
+            playback->verified, playback->replay.frame_count);
+    if (playback->verified < playback->replay.frame_count)
+        print_mismatch(stderr, &playback->replay, &playback->mismatch);
+    return viewer_run(playback);
+#else
+    (void)iso_path;
+    (void)card_path;
+    (void)selector;
+    fprintf(stderr, "monkeysee: viewer is disabled; build with MONKEYSEE_VIEWER=ON\n");
+    return EXIT_ERROR;
+#endif
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -354,6 +379,8 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "stage") == 0 && argc == 4) return cmd_stage(argv[2], argv[3]);
     if (strcmp(argv[1], "verify") == 0 && argc == 5) return cmd_simulate(argv[2], argv[3], argv[4], 0);
     if (strcmp(argv[1], "recover") == 0 && argc == 5) return cmd_simulate(argv[2], argv[3], argv[4], 1);
+
+    if (strcmp(argv[1], "play") == 0 && argc == 5) return cmd_play(argv[2], argv[3], argv[4]);
 
     usage(stderr);
     return EXIT_USAGE;

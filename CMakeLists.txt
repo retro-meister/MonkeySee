@@ -5,8 +5,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
-add_executable(monkeysee
-    src/main.c
+add_library(monkeysee_core STATIC
     src/card.c
     src/replay.c
     src/iso.c
@@ -23,15 +22,48 @@ add_executable(monkeysee
     src/input.c
     src/motion.c
     src/sim_ape.c
+    src/session.c
+    src/playback.c
 )
 
+target_include_directories(monkeysee_core PUBLIC src)
+add_executable(monkeysee src/main.c)
+target_link_libraries(monkeysee PRIVATE monkeysee_core)
+
 if(MSVC)
-    target_compile_options(monkeysee PRIVATE /W4 /fp:precise)
-    target_compile_definitions(monkeysee PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(monkeysee_core PRIVATE /W4 /fp:precise)
+    target_compile_options(monkeysee PRIVATE /W4)
+    target_compile_definitions(monkeysee_core PRIVATE _CRT_SECURE_NO_WARNINGS)
 else()
-    target_compile_options(monkeysee PRIVATE -Wall -Wextra -ffp-contract=off -fno-fast-math)
+    target_compile_options(monkeysee_core PRIVATE -Wall -Wextra -ffp-contract=off -fno-fast-math)
+    target_compile_options(monkeysee PRIVATE -Wall -Wextra)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86|x86_64|AMD64|amd64)$" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
-        target_compile_options(monkeysee PRIVATE -msse2 -mfpmath=sse)
+        target_compile_options(monkeysee_core PRIVATE -msse2 -mfpmath=sse)
     endif()
-    target_link_libraries(monkeysee PRIVATE m)
+    target_link_libraries(monkeysee_core PUBLIC m)
+endif()
+
+option(MONKEYSEE_VIEWER "Build the Sokol playback viewer" ON)
+if(MONKEYSEE_VIEWER)
+    target_sources(monkeysee PRIVATE src/viewer.c src/render.c src/sokol.c)
+    target_include_directories(monkeysee PRIVATE third_party/sokol)
+    target_compile_definitions(monkeysee PRIVATE MONKEYSEE_VIEWER SOKOL_NO_ENTRY)
+    if(EMSCRIPTEN)
+        target_compile_definitions(monkeysee PRIVATE SOKOL_GLES3)
+        target_link_options(monkeysee PRIVATE "-sUSE_WEBGL2=1" "-sALLOW_MEMORY_GROWTH=1")
+    elseif(APPLE)
+        enable_language(OBJC)
+        set_source_files_properties(src/sokol.c PROPERTIES LANGUAGE OBJC COMPILE_FLAGS "-fobjc-arc")
+        target_compile_definitions(monkeysee PRIVATE SOKOL_METAL)
+        target_link_libraries(monkeysee PRIVATE "-framework Cocoa" "-framework QuartzCore" "-framework Metal" "-framework MetalKit")
+    elseif(WIN32)
+        target_compile_definitions(monkeysee PRIVATE SOKOL_D3D11)
+        target_link_libraries(monkeysee PRIVATE d3d11 dxgi user32 gdi32 shell32 ole32)
+    else()
+        find_package(X11 REQUIRED)
+        find_package(OpenGL REQUIRED)
+        find_package(Threads REQUIRED)
+        target_compile_definitions(monkeysee PRIVATE SOKOL_GLCORE)
+        target_link_libraries(monkeysee PRIVATE X11::X11 X11::Xi X11::Xcursor OpenGL::GL Threads::Threads ${CMAKE_DL_LIBS})
+    endif()
 endif()

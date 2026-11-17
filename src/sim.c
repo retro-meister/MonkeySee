@@ -137,6 +137,7 @@ const char *sim_ready_duration(Sim *sim, int stage_timer, int ready_frames)
 {
     if (ready_frames < SIM_READY_FRAMES || stage_timer < ready_frames)
         return "replay header has an invalid stage timer";
+    sim->ready_frames = ready_frames;
     stage_reset(sim);
     objects_reset(sim);
     sim->stage_timer = READY_STAGE_TIMER;

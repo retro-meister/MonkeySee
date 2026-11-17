@@ -42,6 +42,7 @@ typedef struct {
     int16_t timer_end;
     int16_t goal_entered;
     int16_t stage_timer;
+    int32_t stage_score;
     uint32_t save_time;
     int crc_ok;
     int truncated_bytes;
