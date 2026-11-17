@@ -32,6 +32,10 @@ typedef struct {
     int seek_target;
     int dialog;
     int dialog_kinds;
+    int play_all;
+    int current;
+    double hold;
+    int advance;
     Ui ui;
     const char *error;
     const char *notice;
@@ -85,6 +89,8 @@ static void open_replay(Viewer *v, int index)
         return;
     }
     browser_set_verified(&v->browser, index, p->verified);
+    v->current = index;
+    v->hold = 0;
     set_status(v, NULL);
     v->playback = p;
     v->paused = 0;
@@ -227,6 +233,13 @@ static void playback_frame(Viewer *v)
     const char *err = renderer_frame(&v->renderer, p, &v->panel, v->paused, speeds[v->speed], v->error, v->notice,
                                      v->saved.saved ? v->saved.next_frame - 1 : -1);
     if (err) { v->error = err; v->paused = 1; }
+    v->hold = v->play_all && (v->error || p->next_frame == p->verified) ? v->hold + sapp_frame_duration() : 0;
+    if (v->hold >= 0.5) {
+        v->advance = browser_next(&v->browser, v->current);
+        v->play_all = v->advance >= 0;
+        if (!v->play_all) close_playback(v);
+        return;
+    }
     float *seek = v->renderer.seek, value = p->verified > 1 ? (float)(p->next_frame - 1) / (float)(p->verified - 1) : 1;
     if (value < 0) value = 0;
     if (ui_slider(&v->ui, 1, seek[0], seek[1], seek[2], seek[3], &value)) {
@@ -247,10 +260,22 @@ static void viewer_frame(void *data)
     Viewer *v = data;
     if (!v->initialized) return;
     const char *export_label = update_export(v);
+    while (v->advance >= 0) {
+        int index = v->advance;
+        v->advance = -1;
+        close_playback(v);
+        open_replay(v, index);
+        if (!v->playback) v->advance = browser_next(&v->browser, index);
+        v->play_all = v->playback != NULL;
+    }
     if (v->pending >= 0 && v->pending_shown) {
         int index = v->pending;
         v->pending = -1;
         open_replay(v, index);
+        if (!v->playback && v->play_all) {
+            v->pending = browser_next(&v->browser, index);
+            v->play_all = v->pending >= 0;
+        }
     }
     v->pending_shown = v->pending >= 0;
     if (v->playback) {
@@ -259,6 +284,12 @@ static void viewer_frame(void *data)
         int action = browser_draw(&v->browser, &v->renderer, &v->ui, v->status[0] ? v->status : NULL, export_label);
         if (action == BROWSER_OPEN_CARDS) open_files(v, NATIVE_CARDS);
         else if (action == BROWSER_OPEN_DISCS) open_files(v, NATIVE_DISCS);
+        else if (action == BROWSER_PLAY_ALL && v->pending < 0) {
+            v->pending = browser_next(&v->browser, -1);
+            v->play_all = v->pending >= 0;
+            if (v->play_all)
+                snprintf(v->status, sizeof v->status, "LOADING %s", v->library->replays.items[v->pending].label);
+        }
         else if (action == BROWSER_CLEAR_CARDS) clear_library(v, 0);
         else if (action == BROWSER_CLEAR_DISC(GAME_SMB1)) clear_library(v, GAME_SMB1);
         else if (action == BROWSER_CLEAR_DISC(GAME_SMB2)) clear_library(v, GAME_SMB2);
@@ -361,6 +392,8 @@ static void playback_event(Viewer *v, const sapp_event *event)
         sapp_consume_event();
         return;
     case SAPP_KEYCODE_ESCAPE:
+        v->play_all = 0;
+        v->advance = -1;
         close_playback(v);
         sapp_consume_event();
         return;
@@ -426,6 +459,7 @@ int viewer_run(Library *library, int open)
     browser_init(&v->browser, library);
     v->speed = 2;
     v->pending = open;
+    v->advance = -1;
 #ifdef VIEWER_EXPORT
     v->renderer.export_button = 1;
 #endif

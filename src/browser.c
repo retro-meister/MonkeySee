@@ -119,6 +119,18 @@ static void select_row(Browser *b, int row)
     b->follow = 1;
 }
 
+int browser_next(Browser *b, int replay)
+{
+    int row = -1;
+    for (int i = 0; replay >= 0 && i < b->row_count && row < 0; i++)
+        if (b->rows[i] == replay) row = i;
+    if (replay >= 0 && row < 0) return -1;
+    row = next_replay(b, row, 1);
+    if (row < 0) return -1;
+    select_row(b, row);
+    return b->rows[row];
+}
+
 static int key_event(Browser *b, const sapp_event *e)
 {
     size_t n = strlen(b->search);
@@ -417,6 +429,9 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
         sdtx_puts(text);
         if (b->selected >= 0) draw_detail(b, detail, 1);
         float top = line_top((float)(lines - 6), cell) + gap, tall = row_height - 2 * gap;
+        if (ui_button(ui, detail * cell, line_top((float)(lines - 7), cell) + gap, (float)(cols - 1) * cell - detail * cell,
+                      tall, cell, "PLAY ALL"))
+            action = BROWSER_PLAY_ALL;
         float clear = 15 * cell, left = detail * cell, right = (float)(cols - 1) * cell, small = 9 * cell;
         if (export_label && ui_button(ui, left, top, right - left - clear - cell, tall, cell, export_label))
             action = BROWSER_EXPORT_ALL;
