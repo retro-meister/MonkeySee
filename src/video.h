@@ -6,6 +6,7 @@
 
 const char *video_record(const char *iso_path, const Replay *replay, const RecoveredFrame *inputs, int count,
                          int ready_frames, int wide, const char *out_path);
+const char *video_inputs(const Replay *replay, const RecoveredFrame *inputs, int count, int wide, const char *out_path);
 #define VIDEO_PATH_SIZE 4096
 
 int video_make_dir(const char *path);

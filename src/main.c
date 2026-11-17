@@ -36,11 +36,12 @@ static void usage(FILE *out)
             "  verify <iso> <card> <replay>    re-simulate a replay and check it frame by frame\n"
             "  recover <iso> <card> <replay>   write verified inputs as CSV to stdout\n"
             "  play <iso> <card> <replay>      recover inputs and open the playback viewer\n"
-            "  video [--stacked] <iso> <card> <replay> <out.mp4>\n"
-            "                                  recover inputs and record them in Dolphin\n"
+            "  video [--stacked] [--source dolphin|inputs] <iso> <card> <replay> <out.mp4>\n"
+            "                                  recover inputs and record them in Dolphin,\n"
+            "                                  or only the input panel with --source inputs\n"
             "                                  (replay = index from list, or a unique label)\n"
-            "  videos [--stacked] <iso> <card> <out-dir>\n"
-            "  videos [--stacked] --combine <iso> <card> <out.mp4>\n"
+            "  videos [--stacked] [--source dolphin|inputs] <iso> <card> <out-dir>\n"
+            "  videos [--stacked] [--source dolphin|inputs] --combine <iso> <card> <out.mp4>\n"
             "                                  record every replay on the card, SMB1 then SMB2,\n"
             "                                  as separate videos or joined into one\n"
             "                                  (iso = a disc image, or a folder holding SMB1 and/or SMB2 discs)\n"
@@ -489,7 +490,7 @@ static int cmd_simulate(const char *iso_path, const char *card_path, const char 
     return code;
 }
 
-static int record_replay(const char *iso_path, const Replay *r, int wide, const char *out_path)
+static int record_replay(const char *iso_path, const Replay *r, int wide, int inputs_only, const char *out_path)
 {
     Session session;
     const char *err = session_load(iso_path, r, &session);
@@ -505,8 +506,12 @@ static int record_replay(const char *iso_path, const Replay *r, int wide, const 
     if (!err) {
         fprintf(stderr, "%s: %d/%d frames recovered and verified\n", r->label, verified, r->frame_count);
         if (verified < r->frame_count) print_mismatch(stderr, r, &m);
-        fprintf(stderr, "recording in Dolphin...\n");
-        err = video_record(iso_path, r, inputs, verified, session.sim.ready_frames, wide, out_path);
+        if (inputs_only) {
+            err = video_inputs(r, inputs, verified, wide, out_path);
+        } else {
+            fprintf(stderr, "recording in Dolphin...\n");
+            err = video_record(iso_path, r, inputs, verified, session.sim.ready_frames, wide, out_path);
+        }
     }
     if (err) {
         fprintf(stderr, "monkeysee: %s\n", err);
@@ -520,7 +525,7 @@ static int record_replay(const char *iso_path, const Replay *r, int wide, const 
 }
 
 static int cmd_video(const char *iso_path, const char *card_path, const char *selector, const char *out_path,
-                     int wide)
+                     int wide, int inputs_only)
 {
     Discs discs;
     if (!find_discs(iso_path, &discs)) return EXIT_ERROR;
@@ -529,12 +534,13 @@ static int cmd_video(const char *iso_path, const char *card_path, const char *se
     if (count < 0) return EXIT_ERROR;
     int index = select_replay(replays, count, selector);
     const char *disc = index < 0 ? NULL : disc_for(&discs, iso_path, replays[index].game);
-    int code = index < 0 ? EXIT_USAGE : !disc ? EXIT_ERROR : record_replay(disc, &replays[index], wide, out_path);
+    int code = index < 0 ? EXIT_USAGE : !disc ? EXIT_ERROR : record_replay(disc, &replays[index], wide, inputs_only, out_path);
     free_replays(replays, count);
     return code;
 }
 
-static int cmd_videos(const char *iso_path, const char *card_path, const char *out, int wide, int combine)
+static int cmd_videos(const char *iso_path, const char *card_path, const char *out, int wide, int inputs_only,
+                      int combine)
 {
     Discs discs;
     if (!find_discs(iso_path, &discs)) return EXIT_ERROR;
@@ -572,7 +578,7 @@ static int cmd_videos(const char *iso_path, const char *card_path, const char *o
         if (same > 1) snprintf(clip, VIDEO_PATH_SIZE, "%s/SMB%d-%s_%d.mp4", clip_dir, r->game, r->label, order);
         else snprintf(clip, VIDEO_PATH_SIZE, "%s/SMB%d-%s.mp4", clip_dir, r->game, r->label);
         fprintf(stderr, "[%d/%d] ", i + 1, count);
-        int code = record_replay(discs.path[r->game], r, wide, clip);
+        int code = record_replay(discs.path[r->game], r, wide, inputs_only, clip);
         if (code == EXIT_OK || code == EXIT_DESYNC) clip_list[made + partial] = clip;
         if (code == EXIT_OK) made++;
         else if (code == EXIT_DESYNC) partial++;
@@ -650,18 +656,23 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "recover") == 0 && argc == 5) return cmd_simulate(argv[2], argv[3], argv[4], 1);
 
     if (strcmp(argv[1], "play") == 0 && argc == 5) return cmd_play(argv[2], argv[3], argv[4]);
-    if (strcmp(argv[1], "video") == 0 && argc == 6) return cmd_video(argv[2], argv[3], argv[4], argv[5], 1);
-    if (strcmp(argv[1], "video") == 0 && argc == 7 && strcmp(argv[2], "--stacked") == 0)
-        return cmd_video(argv[3], argv[4], argv[5], argv[6], 0);
-    if (strcmp(argv[1], "videos") == 0) {
-        int wide = 1, combine = 0, first = 2;
-        for (; first < argc && strncmp(argv[first], "--", 2) == 0; first++) {
+    if (strcmp(argv[1], "video") == 0 || strcmp(argv[1], "videos") == 0) {
+        int many = strcmp(argv[1], "videos") == 0;
+        int wide = 1, inputs_only = 0, combine = 0, first = 2, bad = 0;
+        for (; first < argc && strncmp(argv[first], "--", 2) == 0 && !bad; first++) {
             if (strcmp(argv[first], "--stacked") == 0) wide = 0;
-            else if (strcmp(argv[first], "--combine") == 0) combine = 1;
-            else break;
+            else if (strcmp(argv[first], "--combine") == 0 && many) combine = 1;
+            else if (strcmp(argv[first], "--source") == 0 && first + 1 < argc) {
+                first++;
+                if (strcmp(argv[first], "inputs") == 0) inputs_only = 1;
+                else if (strcmp(argv[first], "dolphin") == 0) inputs_only = 0;
+                else bad = 1;
+            } else bad = 1;
         }
-        if (argc - first == 3 && strncmp(argv[first], "--", 2) != 0)
-            return cmd_videos(argv[first], argv[first + 1], argv[first + 2], wide, combine);
+        if (!bad && !many && argc - first == 4)
+            return cmd_video(argv[first], argv[first + 1], argv[first + 2], argv[first + 3], wide, inputs_only);
+        if (!bad && many && argc - first == 3)
+            return cmd_videos(argv[first], argv[first + 1], argv[first + 2], wide, inputs_only, combine);
     }
 
     usage(stderr);

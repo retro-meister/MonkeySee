@@ -603,6 +603,28 @@ static const char *build_movies(const Job *job, const RecoveredFrame *inputs, in
     return err;
 }
 
+static const char *pipe_overlay(const char *command, const char *label, const RecoveredFrame *inputs, int count,
+                                int wide)
+{
+    size_t size = wide ? (size_t)OVERLAY_WIDE_WIDTH * OVERLAY_WIDE_HEIGHT : (size_t)OVERLAY_WIDTH * OVERLAY_HEIGHT;
+    uint8_t *pixels = malloc(size * 4);
+    if (!pixels) return "out of memory";
+    FILE *ffmpeg = open_command(command, "w");
+    if (!ffmpeg) {
+        free(pixels);
+        return "cannot run ffmpeg";
+    }
+    int ok = 1;
+    for (int i = 0; i < count && ok; i++) {
+        overlay_draw(pixels, wide, inputs, count, i, label);
+        ok = fwrite(pixels, 4, size, ffmpeg) == size;
+    }
+    free(pixels);
+    int status = close_command(ffmpeg);
+    if (status != 0 || !ok) return "ffmpeg failed; is it installed?";
+    return NULL;
+}
+
 static const char *encode(const Job *job, const char *dump, const char *dsp, const char *dtk, double start,
                           const RecoveredFrame *inputs, int count, int ready_frames, int wide, const char *out_path)
 {
@@ -626,22 +648,7 @@ static const char *encode(const Job *job, const char *dump, const char *dsp, con
                  ffmpeg_q, dump_q, width, height, dsp_q, dtk_q, ready_frames, start, layout, start, 60.0 / VI_RATE,
                  frames / 60.0, frames, out_q) >= (int)sizeof command)
         return "ffmpeg command is too long";
-    uint8_t *pixels = malloc((size_t)width * height * 4);
-    if (!pixels) return "out of memory";
-    FILE *ffmpeg = open_command(command, "w");
-    if (!ffmpeg) {
-        free(pixels);
-        return "cannot run ffmpeg";
-    }
-    int ok = 1;
-    for (int i = 0; i < count && ok; i++) {
-        overlay_draw(pixels, wide, inputs, count, i, job->replay->label);
-        ok = fwrite(pixels, 4, (size_t)width * height, ffmpeg) == (size_t)width * height;
-    }
-    free(pixels);
-    int status = close_command(ffmpeg);
-    if (status != 0 || !ok) return "ffmpeg failed; is it installed?";
-    return NULL;
+    return pipe_overlay(command, job->replay->label, inputs, count, wide);
 }
 
 static const char *record(const Job *job, const RecoveredFrame *inputs, int count, int ready_frames, int wide,
@@ -876,4 +883,19 @@ const char *video_record(const char *iso_path, const Replay *replay, const Recov
     err = record(&job, inputs, count, ready_frames, wide, out_path);
     video_remove_dir(work);
     return err;
+}
+
+const char *video_inputs(const Replay *replay, const RecoveredFrame *inputs, int count, int wide, const char *out_path)
+{
+    int width = wide ? OVERLAY_WIDE_WIDTH : OVERLAY_WIDTH, height = wide ? OVERLAY_WIDE_HEIGHT : OVERLAY_HEIGHT;
+    char ffmpeg_q[QUOTED_SIZE], out_q[QUOTED_SIZE], command[3 * QUOTED_SIZE];
+    if (count < 1) return "no recovered inputs to draw";
+    ffmpeg_program(ffmpeg_q);
+    if (!quote(out_q, out_path)) return "the output path contains characters that can't be passed to ffmpeg";
+    if (snprintf(command, sizeof command,
+                 "%s -loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -r 60 -i - "
+                 "-c:v libx264 -crf 18 -pix_fmt yuv420p %s",
+                 ffmpeg_q, width, height, out_q) >= (int)sizeof command)
+        return "ffmpeg command is too long";
+    return pipe_overlay(command, replay->label, inputs, count, wide);
 }
