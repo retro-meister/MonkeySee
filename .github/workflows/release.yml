@@ -131,6 +131,7 @@ jobs:
           mkdir -p "$PKG/licenses"
           cp build/monkeysee.exe build/DolphinNoGUI.exe ffmpeg-dl/*/bin/ffmpeg.exe "$PKG/"
           cp -r third_party/dolphin/Data/Sys "$PKG/Sys"
+          cp "$(cygpath -u "$VCToolsRedistDir")"/${{ matrix.arch }}/Microsoft.VC*.CRT/*.dll "$PKG/"
           cp third_party/dolphin/COPYING "$PKG/licenses/dolphin-COPYING"
           cp third_party/sokol/LICENSE "$PKG/licenses/sokol-LICENSE"
           cp ffmpeg-dl/*/LICENSE.txt "$PKG/licenses/ffmpeg-LICENSE.txt"
