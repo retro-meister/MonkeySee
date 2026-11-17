@@ -41,8 +41,12 @@
 #define DOLPHIN_BACKEND "Metal"
 #elif defined(_WIN32)
 #define DOLPHIN_BACKEND "D3D"
+#define DUMP_FORMAT "avi"
 #else
 #define DOLPHIN_BACKEND "Vulkan"
+#endif
+#ifndef DUMP_FORMAT
+#define DUMP_FORMAT "mkv"
 #endif
 #if defined(__aarch64__) || defined(_M_ARM64)
 #define DOLPHIN_JIT 4
@@ -440,7 +444,7 @@ static const char *write_user(const Job *job, const char *dir)
     const char *err;
     if (!join(path, user, "Config/Dolphin.ini")) return "work path is too long";
     if ((err = write_file(path, config, (size_t)n))) return err;
-    static const char gfx[] = "[Settings]\nDumpFormat = mkv\nDumpCodec = ffv1\n";
+    static const char gfx[] = "[Settings]\nDumpFormat = " DUMP_FORMAT "\nDumpCodec = ffv1\n";
     if (!join(path, user, "Config/GFX.ini")) return "work path is too long";
     if ((err = write_file(path, gfx, sizeof gfx - 1))) return err;
     const char *card = job->game == GAME_SMB1 ? "GC/USA/Card A/8P-GMBE-super_monkey_ball.sys.gci"
@@ -683,7 +687,7 @@ static const char *record(const Job *job, const RecoveredFrame *inputs, int coun
     if (dump_frame < 0) return "Dolphin never reported where its recording started";
     int skip = watch[retry] - ready_frames + DUMP_DELAY_FRAMES - dump_frame;
     if (skip < 0) return "Dolphin started recording too late";
-    if ((err = find_dump(job->work, "User/Dump/Frames", ".mkv", dump))) return err;
+    if ((err = find_dump(job->work, "User/Dump/Frames", "." DUMP_FORMAT, dump))) return err;
     if ((err = find_dump(job->work, "User/Dump/Audio", "_dspdump.wav", dsp))) return err;
     if ((err = find_dump(job->work, "User/Dump/Audio", "_dtkdump.wav", dtk))) return err;
     return encode(job, dump, dsp, dtk, (skip - 0.5) / VI_RATE, inputs, count, ready_frames, wide, out_path);
