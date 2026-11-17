@@ -83,6 +83,8 @@ if(MONKEYSEE_VIEWER)
             "-sFORCE_FILESYSTEM=1" "-sEXPORTED_FUNCTIONS=_main,_native_web_files,_free"
             "-sEXPORTED_RUNTIME_METHODS=FS,stringToNewUTF8" "--shell-file=${CMAKE_CURRENT_SOURCE_DIR}/src/shell.html")
         set_target_properties(monkeysee PROPERTIES SUFFIX ".html")
+        add_custom_target(serve COMMAND ${EMSCRIPTEN_ROOT_PATH}/emrun --port 8000 $<TARGET_FILE:monkeysee>
+                          DEPENDS monkeysee USES_TERMINAL)
     elseif(APPLE)
         enable_language(OBJC)
         set_source_files_properties(src/sokol.c src/offscreen.c src/native.c PROPERTIES LANGUAGE OBJC COMPILE_FLAGS "-fobjc-arc")
