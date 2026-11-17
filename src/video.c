@@ -464,7 +464,7 @@ static FILE *open_command(const char *command, const char *mode)
 #ifdef _WIN32
     char wrapped[8 * QUOTED_SIZE + 3];
     if (snprintf(wrapped, sizeof wrapped, "\"%s\"", command) >= (int)sizeof wrapped) return NULL;
-    return popen(wrapped, mode);
+    return popen(wrapped, mode[0] == 'w' ? "wb" : mode);
 #else
     if (mode[0] == 'w') signal(SIGPIPE, SIG_IGN);
     FILE *f = popen(command, mode);
