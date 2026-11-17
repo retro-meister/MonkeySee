@@ -18,10 +18,20 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, monkeysee]
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
+      DOLPHIN_ARGS: -DENABLE_VULKAN=OFF;-DENABLE_LLVM=OFF;-DENABLE_CUBEB=OFF;-DENABLE_SDL=OFF;-DUSE_MGBA=OFF;-DUSE_UPNP=OFF;-DMACOS_CODE_SIGNING=OFF
     steps:
       - uses: actions/checkout@v4
+
+      - name: Dolphin key
+        id: dolphin
+        run: echo "key=macos-arm64-$(git rev-parse HEAD:third_party/dolphin)-$(echo "$DOLPHIN_ARGS $FFMPEG_REF $X264_REF $MACOSX_DEPLOYMENT_TARGET" | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Dolphin
+        id: dolphin-cache
+        uses: actions/cache@v4
         with:
-          submodules: recursive
+          path: dolphin-bin
+          key: ${{ steps.dolphin.outputs.key }}
 
       - name: Tools
         run: |
@@ -54,12 +64,20 @@ jobs:
           cp COPYING.GPLv2 "$DEPS/licenses/ffmpeg-COPYING.GPLv2"
           cp ../x264/COPYING "$DEPS/licenses/x264-COPYING"
 
-      - name: Build
+      - name: Build Dolphin
+        if: steps.dolphin-cache.outputs.cache-hit != 'true'
         run: |
           DEPS=$RUNNER_TOOL_CACHE/monkeysee-deps
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMONKEYSEE_DOLPHIN=ON \
-            "-DDOLPHIN_CMAKE_ARGS=-DUSE_SYSTEM_LIBS=OFF;-DCMAKE_PREFIX_PATH=$DEPS;-DCMAKE_EXE_LINKER_FLAGS=-L$DEPS/lib -lx264 -lz;-DENABLE_VULKAN=OFF;-DENABLE_LLVM=OFF;-DENABLE_CUBEB=OFF;-DENABLE_SDL=OFF;-DUSE_MGBA=OFF;-DUSE_UPNP=OFF;-DMACOS_CODE_SIGNING=OFF"
-          cmake --build build --target dolphin
+          git submodule update --init --recursive --depth 1 third_party/dolphin
+          cmake -S . -B build-dolphin -G Ninja -DCMAKE_BUILD_TYPE=Release -DMONKEYSEE_DOLPHIN=ON \
+            "-DDOLPHIN_CMAKE_ARGS=-DUSE_SYSTEM_LIBS=OFF;-DCMAKE_PREFIX_PATH=$DEPS;-DCMAKE_EXE_LINKER_FLAGS=-L$DEPS/lib -lx264 -lz;$DOLPHIN_ARGS"
+          cmake --build build-dolphin --target dolphin
+          mkdir -p dolphin-bin
+          cp build-dolphin/dolphin-emu-nogui third_party/dolphin/COPYING dolphin-bin/
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
 
       - name: Package
@@ -68,8 +86,8 @@ jobs:
           [ "$GITHUB_REF_TYPE" = tag ] || VERSION=dev-${GITHUB_SHA::7}
           PKG=monkeysee-$VERSION-macos-arm64
           mkdir -p "$PKG/licenses"
-          cp build/monkeysee build/dolphin-emu-nogui "$RUNNER_TOOL_CACHE/monkeysee-deps/bin/ffmpeg" "$PKG/"
-          cp third_party/dolphin/COPYING "$PKG/licenses/dolphin-COPYING"
+          cp build/monkeysee dolphin-bin/dolphin-emu-nogui "$RUNNER_TOOL_CACHE/monkeysee-deps/bin/ffmpeg" "$PKG/"
+          cp dolphin-bin/COPYING "$PKG/licenses/dolphin-COPYING"
           cp third_party/sokol/LICENSE "$PKG/licenses/sokol-LICENSE"
           cp "$RUNNER_TOOL_CACHE"/monkeysee-deps/licenses/* "$PKG/licenses/"
           for f in monkeysee dolphin-emu-nogui ffmpeg; do
