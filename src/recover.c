@@ -10,6 +10,8 @@
 
 #define POSITION_SCALE 16383.5f
 #define POSITION_STEP 0.00006103702f
+#define TELEPORT_HELD_FRAMES 4
+#define TELEPORT_MIN_JUMP 20
 
 static int16_t encode_delta(float pos, float recon, float scale)
 {
@@ -262,4 +264,19 @@ const char *recover_replay(Sim *sim, const Replay *r, RecoveredFrame *frames, in
     sim_free(&best);
     free(best_frames);
     return err;
+}
+
+int input_teleport(const RecoveredFrame *inputs, int count, int frame, int axis)
+{
+    if (axis < 0 || axis > 1 || frame < TELEPORT_HELD_FRAMES || frame > count - TELEPORT_HELD_FRAMES) return 0;
+    StickInput a = inputs[frame - 1].stick, b = inputs[frame].stick;
+    int before = axis ? a.y : a.x, after = axis ? b.y : b.x;
+    if (!before || !after || abs(after - before) < TELEPORT_MIN_JUMP) return 0;
+    for (int i = frame - TELEPORT_HELD_FRAMES; i < frame + TELEPORT_HELD_FRAMES; i++) {
+        const RecoveredFrame *input = &inputs[i];
+        if (!input->input_applied || input->candidates != 1) return 0;
+        int value = axis ? input->stick.y : input->stick.x;
+        if (value != (i < frame ? before : after)) return 0;
+    }
+    return 1;
 }

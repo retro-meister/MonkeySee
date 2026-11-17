@@ -31,6 +31,7 @@ typedef struct {
     int input_applied;
 } RecoveredFrame;
 
+int input_teleport(const RecoveredFrame *inputs, int count, int frame, int axis);
 const char *recover_replay(Sim *sim, const Replay *replay, RecoveredFrame *frames, int *recovered,
                            Mismatch *mismatch);
 

@@ -68,16 +68,6 @@ enum {
     RANK_STORY,
 };
 
-static uint16_t crc16(const uint8_t *p, size_t n)
-{
-    uint16_t crc = 0xFFFF;
-    for (size_t i = 0; i < n; i++) {
-        crc ^= (uint16_t)(p[i] << 8);
-        for (int k = 0; k < 8; k++) crc = (crc & 0x8000) ? (uint16_t)(crc << 1 ^ 0x1021) : (uint16_t)(crc << 1);
-    }
-    return (uint16_t)~crc;
-}
-
 static size_t rle_decode(const uint8_t *src, size_t src_len, size_t p, int stored, size_t size, uint8_t *dst,
                          size_t *decoded)
 {

@@ -44,8 +44,9 @@ static void viewer_frame(void *data)
         }
         if (v->error || p->next_frame == p->verified) v->paused = 1;
     }
-    renderer_frame(&v->renderer, p, v->paused, speeds[v->speed], v->wireframe, v->error, v->notice,
-                    v->saved.saved ? v->saved.next_frame - 1 : -1);
+    const char *err = renderer_frame(&v->renderer, p, v->paused, speeds[v->speed], v->wireframe, v->error, v->notice,
+                                     v->saved.saved ? v->saved.next_frame - 1 : -1);
+    if (err) { v->error = err; v->paused = 1; }
 }
 
 static void viewer_event(const sapp_event *event, void *data)
@@ -98,7 +99,9 @@ static void viewer_cleanup(void *data)
     playback_free_state(&v->saved);
     playback_free(v->playback);
     free(v->playback);
+#ifdef __EMSCRIPTEN__
     free(v);
+#endif
 }
 
 int viewer_run(Playback *playback)
@@ -125,5 +128,11 @@ int viewer_run(Playback *playback)
         .logger.func = slog_func,
     };
     sapp_run(&desc);
+#ifdef __EMSCRIPTEN__
     return 0;
+#else
+    int code = v->error ? 1 : 0;
+    free(v);
+    return code;
+#endif
 }

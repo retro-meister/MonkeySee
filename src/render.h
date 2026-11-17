@@ -16,6 +16,7 @@ typedef struct {
     RenderMesh *meshes;
     int mesh_count;
     int initialized;
+    const char *error;
     sgl_pipeline scene;
     sgl_pipeline overlay;
     sdtx_context hud;
@@ -23,7 +24,7 @@ typedef struct {
 
 const char *renderer_init(Renderer *renderer, const Stage *stage);
 void renderer_free(Renderer *renderer);
-void renderer_frame(Renderer *renderer, const Playback *playback, int paused, float speed, int wireframe,
+const char *renderer_frame(Renderer *renderer, const Playback *playback, int paused, float speed, int wireframe,
                      const char *error, const char *notice, int saved_frame);
 
 #endif

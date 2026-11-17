@@ -195,9 +195,11 @@ typedef struct {
     MotionData motion;
     int frame;
     int stage_timer;
+    int anim_timer;
     int ready_frames;
     int finished;
     int bonus;
+    int bonus_wave;
     int bonus_clear;
     Vec world_down;
     int stobj_count;

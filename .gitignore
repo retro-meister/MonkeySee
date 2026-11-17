@@ -1,2 +1,5 @@
 /build/
 /testdata/
+/replays
+/out
+*.mp4

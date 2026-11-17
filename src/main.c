@@ -2,6 +2,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dirent.h>
+#endif
+
 #include "card.h"
 #include "iso.h"
 #include "replay.h"
@@ -10,6 +16,7 @@
 #include "stage.h"
 #include "recover.h"
 #include "session.h"
+#include "video.h"
 #ifdef MONKEYSEE_VIEWER
 #include "viewer.h"
 #endif
@@ -22,13 +29,17 @@ static void usage(FILE *out)
             "usage: monkeysee <command> [args]\n"
             "\n"
             "commands:\n"
-            "  list <card>    list the replays on a memory card image (.raw) or .gci\n"
+            "  list <card>    list the replays on a memory card image (.raw), a .gci, or a folder of them\n"
             "  dump <card>    print every decoded field of every replay (for debugging)\n"
             "  stage <iso> <stage-id>    summarise a stage's data\n"
             "  verify <iso> <card> <replay>    re-simulate a replay and check it frame by frame\n"
             "  recover <iso> <card> <replay>   write verified inputs as CSV to stdout\n"
             "  play <iso> <card> <replay>      recover inputs and open the playback viewer\n"
+            "  video [--stacked] <iso> <card> <replay> <out.mp4>\n"
+            "                                  recover inputs and record them in Dolphin\n"
             "                                  (replay = index from list, or a unique label)\n"
+            "  videos [--stacked] <card> <out-dir> <iso> [<iso>]\n"
+            "                                  record every replay on the card, SMB1 then SMB2\n"
             "\n"
             "Recovered axes are effective values from -60 to 60.\n"
             "Ambiguous and ignored inputs have blank stick axes in the CSV.\n");
@@ -161,28 +172,99 @@ static int compare_replays(const void *a, const void *b)
     return replay_compare(a, b);
 }
 
-static int load_replays(const char *path, Replay **out)
+static int add_card(const char *path, Replay **replays, int *count, int *capacity)
 {
     Card card;
-    if (!load_card(path, &card)) return -1;
-    Replay *replays = calloc(card.count ? (size_t)card.count : 1, sizeof *replays);
-    if (!replays) {
-        fprintf(stderr, "monkeysee: out of memory\n");
-        card_free(&card);
-        return -1;
-    }
-    int count = 0;
+    if (!load_card(path, &card)) return 0;
     for (int i = 0; i < card.count; i++) {
         if (!replay_game(&card.files[i])) continue;
-        const char *err = replay_parse(&card.files[i], &replays[count]);
+        if (*count == *capacity) {
+            int grown = *capacity ? *capacity * 2 : 64;
+            Replay *more = realloc(*replays, (size_t)grown * sizeof *more);
+            if (!more) {
+                fprintf(stderr, "monkeysee: out of memory\n");
+                card_free(&card);
+                return 0;
+            }
+            *replays = more;
+            *capacity = grown;
+        }
+        Replay *r = &(*replays)[*count];
+        const char *err = replay_parse(&card.files[i], r);
         if (err) {
-            fprintf(stderr, "monkeysee: %s: %s\n", card.files[i].name, err);
+            fprintf(stderr, "monkeysee: %s: %s: %s\n", path, card.files[i].name, err);
             continue;
         }
-        count++;
+        int duplicate = 0;
+        for (int k = 0; k < *count && !duplicate; k++) {
+            const Replay *o = &(*replays)[k];
+            duplicate = o->game == r->game && o->save_time == r->save_time && o->frame_count == r->frame_count &&
+                        strcmp(o->name, r->name) == 0;
+        }
+        if (duplicate) replay_free(r);
+        else (*count)++;
     }
     card_free(&card);
-    qsort(replays, (size_t)count, sizeof *replays, compare_replays);
+    return 1;
+}
+
+static int card_extension(const char *name)
+{
+    size_t n = strlen(name);
+    if (n < 4 || name[n - 4] != '.') return 0;
+    char ext[4];
+    for (int i = 0; i < 3; i++) ext[i] = (char)(name[n - 3 + i] | 0x20);
+    ext[3] = '\0';
+    return strcmp(ext, "gci") == 0 || strcmp(ext, "raw") == 0;
+}
+
+static int add_folder(const char *dir, Replay **replays, int *count, int *capacity)
+{
+    char path[4096];
+#ifdef _WIN32
+    WIN32_FIND_DATAA found;
+    if (snprintf(path, sizeof path, "%s\\*", dir) >= (int)sizeof path) return 0;
+    HANDLE h = FindFirstFileA(path, &found);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        const char *name = found.cFileName;
+        if (name[0] == '.') continue;
+        if (snprintf(path, sizeof path, "%s\\%s", dir, name) >= (int)sizeof path) continue;
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) add_folder(path, replays, count, capacity);
+        else if (card_extension(name)) add_card(path, replays, count, capacity);
+    } while (FindNextFileA(h, &found));
+    FindClose(h);
+#else
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        if (snprintf(path, sizeof path, "%s/%s", dir, e->d_name) >= (int)sizeof path) continue;
+        DIR *sub = opendir(path);
+        if (sub) {
+            closedir(sub);
+            add_folder(path, replays, count, capacity);
+        } else if (card_extension(e->d_name)) {
+            add_card(path, replays, count, capacity);
+        }
+    }
+    closedir(d);
+#endif
+    return 1;
+}
+
+static int load_replays(const char *path, Replay **out)
+{
+    Replay *replays = NULL;
+    int count = 0, capacity = 0;
+    int ok = add_folder(path, &replays, &count, &capacity) || add_card(path, &replays, &count, &capacity);
+    if (!ok) {
+        for (int i = 0; i < count; i++) replay_free(&replays[i]);
+        free(replays);
+        return -1;
+    }
+    if (count) qsort(replays, (size_t)count, sizeof *replays, compare_replays);
     *out = replays;
     return count;
 }
@@ -335,6 +417,104 @@ static int cmd_simulate(const char *iso_path, const char *card_path, const char 
     return code;
 }
 
+static int record_replay(const char *iso_path, const Replay *r, int wide, const char *out_path)
+{
+    Session session;
+    const char *err = session_load(iso_path, r, &session);
+    if (err) {
+        fprintf(stderr, "monkeysee: %s: %s\n", iso_path, err);
+        return EXIT_ERROR;
+    }
+    RecoveredFrame *inputs = calloc(r->frame_count ? (size_t)r->frame_count : 1, sizeof *inputs);
+    int verified = 0;
+    Mismatch m;
+    err = inputs ? recover_replay(&session.sim, r, inputs, &verified, &m) : "out of memory";
+    int code = EXIT_ERROR;
+    if (!err) {
+        fprintf(stderr, "%s: %d/%d frames recovered and verified\n", r->label, verified, r->frame_count);
+        if (verified < r->frame_count) print_mismatch(stderr, r, &m);
+        fprintf(stderr, "recording in Dolphin...\n");
+        err = video_record(iso_path, r, inputs, verified, session.sim.ready_frames, wide, out_path);
+    }
+    if (err) {
+        fprintf(stderr, "monkeysee: %s\n", err);
+    } else {
+        fprintf(stderr, "video: %s\n", out_path);
+        code = verified < r->frame_count ? EXIT_DESYNC : EXIT_OK;
+    }
+    free(inputs);
+    session_free(&session);
+    return code;
+}
+
+static int cmd_video(const char *iso_path, const char *card_path, const char *selector, const char *out_path,
+                     int wide)
+{
+    Replay *replays;
+    int count = load_replays(card_path, &replays);
+    if (count < 0) return EXIT_ERROR;
+    int index = select_replay(replays, count, selector);
+    int code = index < 0 ? EXIT_USAGE : record_replay(iso_path, &replays[index], wide, out_path);
+    free_replays(replays, count);
+    return code;
+}
+
+static int cmd_videos(const char *card_path, const char *out_dir, char **iso_paths, int iso_count, int wide)
+{
+    const char *isos[3] = {0};
+    for (int i = 0; i < iso_count; i++) {
+        Iso iso;
+        const char *err = iso_open(iso_paths[i], &iso);
+        if (err) {
+            fprintf(stderr, "monkeysee: %s: %s\n", iso_paths[i], err);
+            return EXIT_ERROR;
+        }
+        int game = iso_game(&iso);
+        iso_close(&iso);
+        if (game != GAME_SMB1 && game != GAME_SMB2) {
+            fprintf(stderr, "monkeysee: %s: not a Super Monkey Ball 1 or 2 disc\n", iso_paths[i]);
+            return EXIT_ERROR;
+        }
+        isos[game] = iso_paths[i];
+    }
+    if (!video_make_dir(out_dir)) {
+        fprintf(stderr, "monkeysee: cannot create %s\n", out_dir);
+        return EXIT_ERROR;
+    }
+    Replay *replays;
+    int count = load_replays(card_path, &replays);
+    if (count < 0) return EXIT_ERROR;
+    int made = 0, partial = 0, failed = 0, skipped = 0;
+    for (int i = 0; i < count; i++) {
+        const Replay *r = &replays[i];
+        if (!isos[r->game]) {
+            skipped++;
+            continue;
+        }
+        int same = 0, order = 0;
+        for (int k = 0; k < count; k++) {
+            if (replays[k].game != r->game || strcmp(replays[k].label, r->label) != 0) continue;
+            same++;
+            if (k <= i) order++;
+        }
+        char out_path[4096];
+        if (same > 1)
+            snprintf(out_path, sizeof out_path, "%s/SMB%d-%s_%d.mp4", out_dir, r->game, r->label, order);
+        else
+            snprintf(out_path, sizeof out_path, "%s/SMB%d-%s.mp4", out_dir, r->game, r->label);
+        fprintf(stderr, "[%d/%d] ", i + 1, count);
+        int code = record_replay(isos[r->game], r, wide, out_path);
+        if (code == EXIT_OK) made++;
+        else if (code == EXIT_DESYNC) partial++;
+        else failed++;
+    }
+    free_replays(replays, count);
+    fprintf(stderr, "%d videos, %d partial, %d failed", made + partial, partial, failed);
+    if (skipped) fprintf(stderr, ", %d skipped (no disc for their game)", skipped);
+    fprintf(stderr, "\n");
+    return failed ? EXIT_ERROR : partial ? EXIT_DESYNC : EXIT_OK;
+}
+
 static int cmd_play(const char *iso_path, const char *card_path, const char *selector)
 {
 #ifdef MONKEYSEE_VIEWER
@@ -381,6 +561,14 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "recover") == 0 && argc == 5) return cmd_simulate(argv[2], argv[3], argv[4], 1);
 
     if (strcmp(argv[1], "play") == 0 && argc == 5) return cmd_play(argv[2], argv[3], argv[4]);
+    if (strcmp(argv[1], "video") == 0 && argc == 6) return cmd_video(argv[2], argv[3], argv[4], argv[5], 1);
+    if (strcmp(argv[1], "video") == 0 && argc == 7 && strcmp(argv[2], "--stacked") == 0)
+        return cmd_video(argv[3], argv[4], argv[5], argv[6], 0);
+    if (strcmp(argv[1], "videos") == 0) {
+        int wide = !(argc > 2 && strcmp(argv[2], "--stacked") == 0), first = wide ? 2 : 3;
+        int isos = argc - first - 2;
+        if (isos >= 1 && isos <= 2) return cmd_videos(argv[first], argv[first + 1], argv + first + 2, isos, wide);
+    }
 
     usage(stderr);
     return EXIT_USAGE;

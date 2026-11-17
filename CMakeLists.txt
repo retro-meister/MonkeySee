@@ -27,7 +27,7 @@ add_library(monkeysee_core STATIC
 )
 
 target_include_directories(monkeysee_core PUBLIC src)
-add_executable(monkeysee src/main.c)
+add_executable(monkeysee src/main.c src/video.c src/overlay.c)
 target_link_libraries(monkeysee PRIVATE monkeysee_core)
 
 if(MSVC)
@@ -41,6 +41,28 @@ else()
         target_compile_options(monkeysee_core PRIVATE -msse2 -mfpmath=sse)
     endif()
     target_link_libraries(monkeysee_core PUBLIC m)
+endif()
+
+option(MONKEYSEE_DOLPHIN "Build the bundled headless Dolphin used by the video command" OFF)
+if(MONKEYSEE_DOLPHIN)
+    include(ExternalProject)
+    if(WIN32)
+        set(DOLPHIN_NOGUI DolphinNoGUI.exe)
+    else()
+        set(DOLPHIN_NOGUI dolphin-emu-nogui)
+    endif()
+    ExternalProject_Add(dolphin
+        SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dolphin
+        BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/dolphin
+        CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release -DENABLE_QT=OFF -DENABLE_NOGUI=ON -DENABLE_TESTS=OFF
+                   -DENABLE_ANALYTICS=OFF -DENABLE_AUTOUPDATE=OFF -DENABLE_CLI_TOOL=OFF
+                   -DUSE_RETRO_ACHIEVEMENTS=OFF -DUSE_DISCORD_PRESENCE=OFF
+        BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target dolphin-nogui --parallel
+        BUILD_ALWAYS ON
+        EXCLUDE_FROM_ALL ON
+        INSTALL_COMMAND ${CMAKE_COMMAND} -E copy <BINARY_DIR>/Binaries/${DOLPHIN_NOGUI}
+                        ${CMAKE_CURRENT_BINARY_DIR}
+    )
 endif()
 
 option(MONKEYSEE_VIEWER "Build the Sokol playback viewer" ON)

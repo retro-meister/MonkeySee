@@ -11,10 +11,10 @@ const char *sim_init(Sim *sim, int game, const Stage *stage, const MotionData *m
     memset(sim, 0, sizeof *sim);
     if (game != GAME_SMB1 && game != GAME_SMB2) return "unknown game";
     if (game == GAME_SMB2 && (!motion || !motion->loaded)) return "character motion data is not loaded";
-    if (game == GAME_SMB1 && stage->stage_id == SMB1_STAGE_BONUS_WAVE) return "Bonus Wave's moving floor can't be simulated yet";
     if (stage->has_race_data) return "Monkey Race stage data can't be simulated yet";
     sim->game = game;
     sim->stage = stage;
+    sim->bonus_wave = game == GAME_SMB1 && stage->stage_id == SMB1_STAGE_BONUS_WAVE;
     if (motion) sim->motion = *motion;
     static const int smb1_bonus_stages[] = {91, 92, 93, 94, 95, 134};
     if (game == GAME_SMB1)

@@ -154,6 +154,7 @@ static float group_seconds(const StageGroup *g, GroupState *s, int timer, int re
 
 static void animate(Sim *sim, int timer, int ready)
 {
+    sim->anim_timer = timer;
     const Stage *stage = sim->stage;
     float time = sim->game == GAME_SMB1 ? loop_seconds(stage, timer) : 0.0f;
     for (int i = 0; i < stage->group_count; i++) {

@@ -487,6 +487,110 @@ static void collide_stage_smb2(Sim *sim, PhysBall *b)
     if (b->group != 0) physball_to_group(sim, b, 0);
 }
 
+static int wave_raycast_down(const Sim *sim, Vec *pos, Vec *normal)
+{
+    if (pos->x < -10.01 || pos->x > 10.01) return 0;
+    if (pos->z < -10.01 || pos->z > 10.01) return 0;
+    float distance = mu_sqrt(sim->game, pos->x * pos->x + pos->z * pos->z);
+    float amplitude = (float)(0.5 + -0.030833333333333333 * distance);
+    float phase = -1092.0f;
+    phase *= (float)sim->anim_timer - 30.0f;
+    int angle = fctiw(16384.0 * distance, ROUND_TOWARD_ZERO);
+    angle = fctiw(phase + (float)angle, ROUND_TOWARD_ZERO);
+    if (normal) *normal = (Vec){0.0f, 1.0f, 0.0f};
+    if (angle > 0) {
+        pos->y = 0.0f;
+        return 1;
+    }
+    pos->y = mu_sin((int16_t)angle) * amplitude;
+    if (!normal) return 1;
+    Vec n = {pos->x, 0.0f, pos->z};
+    float sq = sum_sq2(n.x, n.z);
+    if (sq <= FLT_EPSILON) return 1;
+    float k = -(mu_sin((int16_t)(angle + 0x4000)) * amplitude) * mu_rsqrt(sim->game, sq);
+    n.x *= k;
+    n.z *= k;
+    n.y = 1.0f;
+    sq = vec_sq_len(n);
+    if (sq <= FLT_EPSILON) return 1;
+    k = mu_rsqrt(sim->game, sq);
+    n.x *= k;
+    n.y *= k;
+    n.z *= k;
+    *normal = n;
+    return 1;
+}
+
+static int make_triangle(const Sim *sim, StageTriangle *t, Vec a, Vec b, Vec c)
+{
+    Vec e2 = {b.x - a.x, b.y - a.y, b.z - a.z};
+    Vec e3 = {c.x - a.x, c.y - a.y, c.z - a.z};
+    Vec cross = vec_cross(e2, e3);
+    t->pos = a;
+    t->rot.y = mu_atan2(cross.x, cross.z);
+    t->rot.x = wrap_s16(-mu_atan2(cross.y, mu_sqrt(sim->game, cross.x * cross.x + cross.z * cross.z)));
+    Mtx m = mtx_identity();
+    mtx_rotate_y(&m, t->rot.y);
+    mtx_rotate_x(&m, t->rot.x);
+    Vec local = mtx_rigid_inv_tf_vec(&m, e2);
+    t->rot.z = mu_atan2(local.y, local.x);
+    mtx_rotate_z(&m, t->rot.z);
+    e2 = mtx_rigid_inv_tf_point(&m, e2);
+    e3 = mtx_rigid_inv_tf_point(&m, e3);
+    t->normal = mtx_tf_vec(&m, (Vec){0.0f, 0.0f, 1.0f});
+    t->vert2[0] = e2.x;
+    t->vert2[1] = e2.y;
+    t->vert3[0] = e3.x;
+    t->vert3[1] = e3.y;
+    float x = -(e3.y - e2.y), y = e3.x - e2.x, sq = x * x + y * y;
+    if (sq <= FLT_EPSILON) return 0;
+    float k = mu_rsqrt(sim->game, sq);
+    t->edge2_normal[0] = x * k;
+    t->edge2_normal[1] = y * k;
+    x = e3.y;
+    y = -e3.x;
+    sq = x * x + y * y;
+    if (sq <= FLT_EPSILON) return 0;
+    k = mu_rsqrt(sim->game, sq);
+    t->edge3_normal[0] = x * k;
+    t->edge3_normal[1] = y * k;
+    t->flags = 0;
+    return 1;
+}
+
+static void collide_wave(const Sim *sim, PhysBall *b)
+{
+    float x0 = (float)fctiw((float)(b->pos.x - 1.0), ROUND_DOWN);
+    float z0 = (float)fctiw((float)(b->pos.z - 1.0), ROUND_DOWN);
+    Vec points[4][4];
+    int hit[4][4];
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
+            points[i][j] = (Vec){(float)(x0 + (double)j), 0.0f, (float)(z0 + (double)i)};
+            hit[i][j] = wave_raycast_down(sim, &points[i][j], NULL);
+        }
+    }
+    StageTriangle triangles[18];
+    int valid[18];
+    int n = 0;
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+            valid[n] = hit[i][j] && hit[i + 1][j] && hit[i + 1][j + 1] &&
+                       make_triangle(sim, &triangles[n], points[i][j], points[i + 1][j], points[i + 1][j + 1]);
+            n++;
+            valid[n] = hit[i][j] && hit[i + 1][j + 1] && hit[i][j + 1] &&
+                       make_triangle(sim, &triangles[n], points[i][j], points[i + 1][j + 1], points[i][j + 1]);
+            n++;
+        }
+    }
+    for (int i = 0; i < n; i++)
+        if (valid[i]) collide_triangle_face(sim, b, &triangles[i]);
+    for (int i = 0; i < n; i++)
+        if (valid[i]) collide_triangle_edges(sim, b, &triangles[i]);
+    for (int i = 0; i < n; i++)
+        if (valid[i]) collide_triangle_vertices(sim, b, &triangles[i]);
+}
+
 void collide_ball_with_stage(Sim *sim, PhysBall *b)
 {
     if (sim->game == GAME_SMB2) {
@@ -505,6 +609,7 @@ void collide_ball_with_stage(Sim *sim, PhysBall *b)
         collide_group_shapes(sim, b, g);
     }
     if (b->group != 0) physball_to_group(sim, b, 0);
+    if (sim->bonus_wave) collide_wave(sim, b);
 }
 
 static int raycast_triangle(Vec *pos, Vec dir, const StageTriangle *t)
@@ -624,7 +729,7 @@ int raycast_stage_down(const Sim *sim, Vec pos, Vec *hit, Vec *normal)
 {
     const Stage *stage = sim->stage;
     int found = 0;
-    Vec best = {0.0f, 0.0f, 0.0f}, best_normal = {0.0f, 0.0f, 0.0f};
+    Vec best = {0.0f, 0.0f, 0.0f}, best_normal = {0.0f, 0.0f, 0.0f}, last = pos;
     for (int id = 0; id < stage->group_count; id++) {
         const StageGroup *g = &stage->groups[id];
         const Mtx *m = &sim->groups[id].transform;
@@ -647,6 +752,13 @@ int raycast_stage_down(const Sim *sim, Vec pos, Vec *hit, Vec *normal)
             if (raycast_sphere(sim, p, d, &g->spheres[i], &q, &n)) keep_highest(m, q, n, &found, &best, &best_normal);
         for (int i = 0; i < g->cylinder_count; i++)
             if (raycast_cylinder(sim, p, d, &g->cylinders[i], &q, &n)) keep_highest(m, q, n, &found, &best, &best_normal);
+        last = p;
+    }
+    Vec wave_normal;
+    if (sim->bonus_wave && wave_raycast_down(sim, &last, &wave_normal) && (!found || last.y > best.y)) {
+        found = 1;
+        best = last;
+        best_normal = wave_normal;
     }
     if (found) {
         if (hit) *hit = best;

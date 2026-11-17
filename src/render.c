@@ -11,6 +11,14 @@
 #define INPUT_HISTORY 120
 #define INPUT_TRAIL 20
 
+static void render_log(const char *tag, uint32_t level, uint32_t item, const char *message,
+                       uint32_t line, const char *filename, void *data)
+{
+    Renderer *r = data;
+    if (level <= 1) r->error = "GRAPHICS ERROR (SEE CONSOLE)";
+    slog_func(tag, level, item, message, line, filename, NULL);
+}
+
 static void matrix(const Mtx *m)
 {
     float values[16] = {0};
@@ -99,9 +107,14 @@ const char *renderer_init(Renderer *r, const Stage *stage)
             mesh->shades[i] = 0.45f + 0.4f * fabsf(t->normal.y) + 0.12f * t->normal.z;
         }
     }
-    sg_setup(&(sg_desc){.environment = sglue_environment(), .logger.func = slog_func});
-    sgl_setup(&(sgl_desc_t){.max_vertices = vertices, .logger.func = slog_func});
-    sdtx_setup(&(sdtx_desc_t){.fonts[0] = sdtx_font_oric(), .logger.func = slog_func});
+    sg_setup(&(sg_desc){.environment = sglue_environment(), .logger = {.func = render_log, .user_data = r}});
+    r->initialized = 1;
+    if (!sg_isvalid() || r->error) return "graphics initialization failed";
+    sgl_setup(&(sgl_desc_t){.max_vertices = vertices, .logger = {.func = render_log, .user_data = r}});
+    r->initialized = 2;
+    if (r->error || sgl_error().any) return "geometry renderer initialization failed";
+    sdtx_setup(&(sdtx_desc_t){.fonts[0] = sdtx_font_oric(), .logger = {.func = render_log, .user_data = r}});
+    r->initialized = 3;
     r->hud = sdtx_make_context(&(sdtx_context_desc_t){.char_buf_size = 128});
     r->scene = sgl_make_pipeline(&(sg_pipeline_desc){.depth = {.compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true}});
     r->overlay = sgl_make_pipeline(&(sg_pipeline_desc){
@@ -110,8 +123,8 @@ const char *renderer_init(Renderer *r, const Stage *stage)
             .dst_factor_rgb = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, .src_factor_alpha = SG_BLENDFACTOR_ONE,
             .dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA},
     });
-    r->initialized = 1;
-    return sg_isvalid() ? NULL : "graphics initialization failed";
+    if (r->error || !r->hud.id || !r->scene.id || !r->overlay.id) return "graphics resource creation failed";
+    return NULL;
 }
 
 void renderer_free(Renderer *r)
@@ -124,12 +137,10 @@ void renderer_free(Renderer *r)
         free(r->meshes);
     }
     r->meshes = NULL;
-    if (r->initialized) {
-        sdtx_shutdown();
-        sgl_shutdown();
-        sg_shutdown();
-        r->initialized = 0;
-    }
+    if (r->initialized >= 3) sdtx_shutdown();
+    if (r->initialized >= 2) sgl_shutdown();
+    if (r->initialized >= 1) sg_shutdown();
+    r->initialized = 0;
 }
 
 static void group_shapes(const StageGroup *g)
@@ -261,14 +272,6 @@ static int known_input(const Playback *p, int frame)
     return frame >= 0 && frame < p->verified && p->inputs[frame].input_applied && p->inputs[frame].candidates == 1;
 }
 
-static int axis_flip(const Playback *p, int frame, int axis)
-{
-    if (!known_input(p, frame) || !known_input(p, frame - 1)) return 0;
-    StickInput a = p->inputs[frame - 1].stick, b = p->inputs[frame].stick;
-    int before = axis ? a.y : a.x, after = axis ? b.y : b.x;
-    return (before <= -STICK_MAX && after >= STICK_MAX) || (before >= STICK_MAX && after <= -STICK_MAX);
-}
-
 static void stroke(float ax, float ay, float bx, float by, float width, Vec color, float alpha)
 {
     float dx = bx - ax, dy = by - ay, length = sqrtf(dx * dx + dy * dy);
@@ -297,8 +300,8 @@ static void overlay(Renderer *r, const Playback *p, float w, float h, int paused
     float x = left + panel * 0.5f, y = 300 * scale, radius = 190 * scale;
     float g0 = left + panel * 0.05f, g1 = panel * 0.95f, gt = 580 * scale, gb = 850 * scale;
     float mid = (gt + gb) * 0.5f;
-    int jump = axis_flip(p, frame, 0) || axis_flip(p, frame, 1), flips = 0;
-    for (int i = 1; i <= frame; i++) flips += axis_flip(p, i, 0) || axis_flip(p, i, 1);
+    int jump = input_teleport(p->inputs, p->verified, frame, 0) || input_teleport(p->inputs, p->verified, frame, 1), teleports = 0;
+    for (int i = 1; i <= frame; i++) teleports += input_teleport(p->inputs, p->verified, i, 0) || input_teleport(p->inputs, p->verified, i, 1);
     sgl_load_pipeline(r->overlay);
     sgl_matrix_mode_projection(); sgl_load_identity(); sgl_ortho(0, w, h, 0, -1, 1);
     sgl_matrix_mode_modelview(); sgl_load_identity();
@@ -313,7 +316,7 @@ static void overlay(Renderer *r, const Playback *p, float w, float h, int paused
         int a = frame - k, b = a + 1;
         if (!known_input(p, a) || !known_input(p, b)) continue;
         StickInput from = p->inputs[a].stick, to = p->inputs[b].stick;
-        Vec color = axis_flip(p, b, 0) || axis_flip(p, b, 1) ? red : white;
+        Vec color = input_teleport(p->inputs, p->verified, b, 0) || input_teleport(p->inputs, p->verified, b, 1) ? red : white;
         stroke(x + from.x * radius / STICK_MAX, y - from.y * radius / STICK_MAX,
                x + to.x * radius / STICK_MAX, y - to.y * radius / STICK_MAX,
                2, color, 0.86f * (float)(INPUT_TRAIL + 1 - k) / (INPUT_TRAIL + 1));
@@ -334,15 +337,15 @@ static void overlay(Renderer *r, const Playback *p, float w, float h, int paused
         float bx = ax + (g1 - g0) / (INPUT_HISTORY - 1);
         StickInput from = p->inputs[a].stick, to = p->inputs[b].stick;
         float amount = (gb - gt) * 0.5f / STICK_MAX;
-        int flip_x = axis_flip(p, b, 0), flip_y = axis_flip(p, b, 1);
-        stroke(ax, mid - from.x * amount, bx, mid - to.x * amount, flip_x ? 3 : 2, flip_x ? red : blue, 1);
-        stroke(ax, mid - from.y * amount, bx, mid - to.y * amount, flip_y ? 3 : 2, flip_y ? red : amber, 1);
+        int teleport_x = input_teleport(p->inputs, p->verified, b, 0), teleport_y = input_teleport(p->inputs, p->verified, b, 1);
+        stroke(ax, mid - from.x * amount, bx, mid - to.x * amount, teleport_x ? 3 : 2, teleport_x ? red : blue, 1);
+        stroke(ax, mid - from.y * amount, bx, mid - to.y * amount, teleport_y ? 3 : 2, teleport_y ? red : amber, 1);
     }
     if (jump) {
         sgl_c3f(red.x, red.y, red.z);
         rectangle(left, 0, panel, 3); rectangle(left, h - 3, panel, 3);
     }
-    float font = panel / 320.0f * 1.25f, cell = 8 * font;
+    float font = scale * 1.875f, cell = 8 * font;
     sdtx_canvas(w / font, h / font); sdtx_origin(0, 0);
     sdtx_color3f(0.92f, 0.92f, 0.92f);
     sdtx_pos((left + panel * 0.08f) / cell, 30 * scale / cell);
@@ -359,10 +362,10 @@ static void overlay(Renderer *r, const Playback *p, float w, float h, int paused
     if (known_input(p, frame)) sdtx_printf("X %d", input->stick.x); else sdtx_puts("X --");
     sdtx_color3f(amber.x, amber.y, amber.z); sdtx_pos((g0 + (g1 - g0) * 0.72f) / cell, row);
     if (known_input(p, frame)) sdtx_printf("Y %d", input->stick.y); else sdtx_puts("Y --");
-    Vec count_color = flips > 0 ? red : white;
+    Vec count_color = teleports > 0 ? red : white;
     sdtx_color3f(count_color.x, count_color.y, count_color.z);
     sdtx_pos(g0 / cell, (gb + 15 * scale) / cell);
-    sdtx_printf("TELEPORTS %d", flips);
+    sdtx_printf("TELEPORTS %d", teleports);
     sdtx_color3f(0.92f, 0.92f, 0.92f);
     sdtx_pos(g0 / cell, (gb + 40 * scale) / cell);
     sdtx_printf("%.2fs  %gx  %s", (double)frame / 60, (double)speed, paused ? "PAUSED" : "PLAYING");
@@ -401,11 +404,11 @@ static void game_hud(Renderer *r, const Playback *p, float w, float h, float x, 
     sdtx_set_context(SDTX_DEFAULT_CONTEXT);
 }
 
-void renderer_frame(Renderer *r, const Playback *p, int paused, float speed, int wireframe,
+const char *renderer_frame(Renderer *r, const Playback *p, int paused, float speed, int wireframe,
                      const char *error, const char *notice, int saved_frame)
 {
     int width = sapp_width(), height = sapp_height();
-    if (width < 1 || height < 1) return;
+    if (width < 1 || height < 1) return r->error;
     float dpi = sapp_dpi_scale(), w = (float)width / dpi, h = (float)height / dpi;
     int panel_width = width / 4, game_width = width - panel_width;
     int scene_width = game_width, scene_height = scene_width * 3 / 4;
@@ -418,12 +421,20 @@ void renderer_frame(Renderer *r, const Playback *p, int paused, float speed, int
     sgl_matrix_mode_modelview();
     const Camera *c = &p->session.sim.camera;
     sgl_lookat(c->eye.x, c->eye.y, c->eye.z, c->look.x, c->look.y, c->look.z, 0, 1, 0);
+    Mtx tilt = mtx_translation(p->session.sim.ball.pos);
+    mtx_rotate_x(&tilt, (int16_t)((double)p->world.tilt.x * 0.6));
+    mtx_rotate_z(&tilt, (int16_t)((double)p->world.tilt.z * 0.6));
+    Vec pos = p->session.sim.ball.pos;
+    mtx_translate(&tilt, (Vec){-pos.x, -pos.y, -pos.z});
+    matrix(&tilt);
     scene(r, &p->session.sim, wireframe);
     sgl_viewport(0, 0, width, height, true);
     overlay(r, p, w, h, paused, speed, error, notice, saved_frame);
     game_hud(r, p, w, h, (float)(panel_width + (game_width - scene_width) / 2) / dpi,
              (float)(height - scene_height) / (2 * dpi), (float)scene_width / dpi);
+    if (sgl_error().any) r->error = "GEOMETRY BUFFER LIMIT REACHED";
     sg_pass_action action = {.colors[0] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {0.08f, 0.12f, 0.18f, 1}}};
     sg_begin_pass(&(sg_pass){.action = action, .swapchain = sglue_swapchain()});
     sgl_draw(); sdtx_draw(); sdtx_context_draw(r->hud); sg_end_pass(); sg_commit();
+    return r->error;
 }
