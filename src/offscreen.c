@@ -1,3 +1,4 @@
+#define COBJMACROS
 #include <string.h>
 
 #include "offscreen.h"
@@ -55,6 +56,71 @@ static void release_native(Offscreen *o)
 {
     if (o->buffer) CFBridgingRelease(o->buffer);
     if (o->device) CFBridgingRelease(o->device);
+}
+
+#elif defined(_WIN32)
+#include <d3d11.h>
+
+const char *offscreen_environment(Offscreen *o, int samples, sg_environment *environment)
+{
+    ID3D11Device *device = NULL;
+    ID3D11DeviceContext *context = NULL;
+    HRESULT hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &device, NULL,
+                                   &context);
+    if (FAILED(hr))
+        hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &device, NULL, &context);
+    if (FAILED(hr)) return "no Direct3D 11 device available";
+    o->device = device;
+    o->context = context;
+    o->samples = samples;
+    *environment = (sg_environment){
+        .defaults = {.color_format = SG_PIXELFORMAT_RGBA8, .depth_format = SG_PIXELFORMAT_DEPTH_STENCIL,
+                     .sample_count = samples},
+        .d3d11 = {.device = device, .device_context = context},
+    };
+    return NULL;
+}
+
+static const char *create_readback(Offscreen *o)
+{
+    D3D11_TEXTURE2D_DESC desc = {
+        .Width = (UINT)o->width,
+        .Height = (UINT)o->height,
+        .MipLevels = 1,
+        .ArraySize = 1,
+        .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
+        .SampleDesc = {.Count = 1},
+        .Usage = D3D11_USAGE_STAGING,
+        .CPUAccessFlags = D3D11_CPU_ACCESS_READ,
+    };
+    ID3D11Texture2D *staging = NULL;
+    if (FAILED(ID3D11Device_CreateTexture2D((ID3D11Device *)o->device, &desc, NULL, &staging)))
+        return "cannot create the readback texture";
+    o->buffer = staging;
+    return NULL;
+}
+
+const char *offscreen_read(Offscreen *o, uint8_t *pixels, int stride)
+{
+    ID3D11DeviceContext *context = (ID3D11DeviceContext *)o->context;
+    ID3D11Resource *staging = (ID3D11Resource *)o->buffer;
+    sg_d3d11_image_info info = sg_d3d11_query_image_info(o->samples > 1 ? o->resolve : o->color);
+    ID3D11DeviceContext_CopyResource(context, staging, (ID3D11Resource *)info.res);
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    if (FAILED(ID3D11DeviceContext_Map(context, staging, 0, D3D11_MAP_READ, 0, &mapped)))
+        return "reading the rendered frame failed";
+    for (int y = 0; y < o->height; y++)
+        memcpy(pixels + (size_t)y * stride, (const uint8_t *)mapped.pData + (size_t)y * mapped.RowPitch,
+               (size_t)o->width * 4);
+    ID3D11DeviceContext_Unmap(context, staging, 0);
+    return NULL;
+}
+
+static void release_native(Offscreen *o)
+{
+    if (o->buffer) ID3D11Texture2D_Release((ID3D11Texture2D *)o->buffer);
+    if (o->context) ID3D11DeviceContext_Release((ID3D11DeviceContext *)o->context);
+    if (o->device) ID3D11Device_Release((ID3D11Device *)o->device);
 }
 
 #else

@@ -7,6 +7,7 @@
 
 typedef struct {
     const void *device;
+    const void *context;
     const void *buffer;
     sg_image color;
     sg_image depth;
