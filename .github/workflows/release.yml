@@ -15,7 +15,7 @@ env:
 
 jobs:
   macos:
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
@@ -84,7 +84,7 @@ jobs:
           path: ${{ env.PKG }}.zip
 
   windows:
-    runs-on: windows-2022
+    runs-on: windows-2025
     defaults:
       run:
         shell: bash
