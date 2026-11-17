@@ -51,6 +51,16 @@ int ui_button(Ui *ui, float x, float y, float w, float h, float cell, const char
     return clicked;
 }
 
+void ui_button_off(Ui *ui, float x, float y, float w, float h, float cell, const char *label, const char *hover_label)
+{
+    if (!ui->active && inside(ui, x, y, w, h)) label = hover_label;
+    sgl_c3f(0.22f, 0.26f, 0.34f);
+    fill(x, y, w, h);
+    sdtx_color3f(0.55f, 0.6f, 0.7f);
+    sdtx_pos((x + w * 0.5f) / cell - (float)strlen(label) * 0.5f, (y + h * 0.5f) / cell - 0.5f);
+    sdtx_puts(label);
+}
+
 int ui_slider(Ui *ui, int id, float x, float y, float w, float h, float *value)
 {
     float pad = h + 6;

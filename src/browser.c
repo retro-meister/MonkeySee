@@ -433,8 +433,8 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
                       tall, cell, "PLAY ALL"))
             action = BROWSER_PLAY_ALL;
         float clear = 15 * cell, left = detail * cell, right = (float)(cols - 1) * cell, small = 9 * cell;
-        if (export_label && ui_button(ui, left, top, right - left - clear - cell, tall, cell, export_label))
-            action = BROWSER_EXPORT_ALL;
+        if (!export_label) ui_button_off(ui, left, top, right - left - clear - cell, tall, cell, "EXPORT ALL TO VIDEO", "DESKTOP ONLY");
+        else if (ui_button(ui, left, top, right - left - clear - cell, tall, cell, export_label)) action = BROWSER_EXPORT_ALL;
         if (ui_button(ui, right - clear, top, clear, tall, cell, "CLEAR REPLAYS")) action = BROWSER_CLEAR_CARDS;
         for (int game = GAME_SMB1; game <= GAME_SMB2; game++) {
             float line = (float)(lines - 5 + game);

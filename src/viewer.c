@@ -208,7 +208,7 @@ static void start_export(Viewer *v)
         v->notice = "NO SAVE DIALOG ON THIS PLATFORM";
     }
 #else
-    (void)v;
+    v->notice = "VIDEO EXPORT NEEDS THE DESKTOP VERSION";
 #endif
 }
 
@@ -246,10 +246,13 @@ static void playback_frame(Viewer *v)
         v->paused = 1;
         v->seek_target = 1 + (int)(value * (float)(p->verified - 1) + 0.5f);
     }
-#ifdef VIEWER_EXPORT
     float *button = v->renderer.button;
+#ifdef VIEWER_EXPORT
     const char *label = v->export.running ? "RECORDING IN DOLPHIN..." : "EXPORT VIDEO";
     if (ui_button(&v->ui, button[0], button[1], button[2], button[3], v->renderer.panel_cell, label)) start_export(v);
+#else
+    ui_button_off(&v->ui, button[0], button[1], button[2], button[3], v->renderer.panel_cell, "EXPORT VIDEO",
+                  "DESKTOP VERSION REQUIRED");
 #endif
 }
 
@@ -460,9 +463,6 @@ int viewer_run(Library *library, int open)
     v->speed = 2;
     v->pending = open;
     v->advance = -1;
-#ifdef VIEWER_EXPORT
-    v->renderer.export_button = 1;
-#endif
 #ifdef __EMSCRIPTEN__
     native_on_drop(files_dropped, v);
 #endif

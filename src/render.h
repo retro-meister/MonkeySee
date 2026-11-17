@@ -18,7 +18,6 @@ typedef struct {
     RenderMesh *meshes;
     int mesh_count;
     int max_vertices;
-    int export_button;
     float panel_cell;
     float button[4];
     float seek[4];
