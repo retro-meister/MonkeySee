@@ -15,7 +15,7 @@ env:
 
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
@@ -25,8 +25,6 @@ jobs:
 
       - name: Tools
         run: |
-          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
-          sudo xcode-select -s "$XCODE"
           clang --version | head -1
           brew install nasm ninja pkg-config
 
