@@ -308,7 +308,7 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
 {
     int action = BROWSER_NONE;
     float dpi = sapp_dpi_scale(), w = sapp_widthf() / dpi, h = sapp_heightf() / dpi;
-    float font = fmaxf(1.0f, fminf(h / 360.0f, w / 680.0f)), cell = 8 * font;
+    float font = fmaxf(1.0f, floorf(fminf(h / 360.0f, w / 680.0f) * dpi) / dpi), cell = 8 * font;
     int cols = (int)(w / cell), lines = (int)(h / cell);
     int wide = cols >= 76, list_cols = wide ? 42 : cols, list_line = 5;
     lines = (int)((float)lines / ROW_SPACING - 0.5f);
