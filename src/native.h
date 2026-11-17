@@ -14,5 +14,8 @@ typedef void (*NativeSaved)(void *data, const char *path);
 int native_open(int kind, NativeOpened done, void *data);
 int native_save(const char *name, NativeSaved done, void *data);
 void native_maximize(void);
+#ifdef __EMSCRIPTEN__
+void native_on_drop(NativeOpened done, void *data);
+#endif
 
 #endif

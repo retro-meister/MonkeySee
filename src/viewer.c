@@ -294,6 +294,16 @@ static void drop_files(Viewer *v)
     added(v);
 }
 
+#ifdef __EMSCRIPTEN__
+static void files_dropped(void *data, char (*paths)[LIBRARY_PATH_SIZE], int count)
+{
+    Viewer *v = data;
+    set_status(v, NULL);
+    for (int i = 0; i < count; i++) add_path(v, paths[i], LIBRARY_DISCS | LIBRARY_CARDS);
+    added(v);
+}
+#endif
+
 static void files_chosen(void *data, char (*paths)[LIBRARY_PATH_SIZE], int count)
 {
     Viewer *v = data;
@@ -419,6 +429,9 @@ int viewer_run(Library *library, int open)
 #ifdef VIEWER_EXPORT
     v->renderer.export_button = 1;
 #endif
+#ifdef __EMSCRIPTEN__
+    native_on_drop(files_dropped, v);
+#endif
     if (open >= 0) snprintf(v->status, sizeof v->status, "LOADING %s", library->replays.items[open].label);
     sapp_desc desc = {
         .user_data = v,
@@ -429,7 +442,9 @@ int viewer_run(Library *library, int open)
         .width = 1280, .height = 720,
         .sample_count = 4,
         .high_dpi = true,
+#ifndef __EMSCRIPTEN__
         .enable_dragndrop = true,
+#endif
         .max_dropped_files = 16,
         .max_dropped_file_path_length = LIBRARY_PATH_SIZE,
         .window_title = "MonkeySee",

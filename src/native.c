@@ -165,6 +165,63 @@ int native_save(const char *name, NativeSaved done, void *data)
 }
 
 #else
+#include <emscripten.h>
+
+static NativeOpened opened, dropped;
+static void *opened_data, *dropped_data;
+
+EM_JS(void, web_listen, (void), {
+    let next = 0;
+    Module.monkeyseeFiles = async function(files, dialog) {
+        const paths = [];
+        for (const file of files) {
+            const dir = "/files/" + next++;
+            FS.mkdirTree(dir);
+            FS.createDataFile(dir, file.name, new Uint8Array(await file.arrayBuffer()), true, false, true);
+            paths.push(dir + "/" + file.name);
+        }
+        const text = stringToNewUTF8(paths.join("\n"));
+        _native_web_files(dialog, text);
+        _free(text);
+    };
+    window.addEventListener("dragover", (e) => e.preventDefault());
+    window.addEventListener("drop", (e) => {
+        e.preventDefault();
+        Module.monkeyseeFiles(Array.from(e.dataTransfer.files), 0);
+    });
+});
+
+EM_JS(void, web_pick, (int discs), {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = !discs;
+    input.accept = discs ? ".iso,.gcm" : ".gci,.raw";
+    input.onchange = () => Module.monkeyseeFiles(Array.from(input.files), 1);
+    input.oncancel = () => Module.monkeyseeFiles([], 1);
+    input.click();
+});
+
+EMSCRIPTEN_KEEPALIVE void native_web_files(int dialog, const char *paths)
+{
+    int count = 0;
+    while (*paths && count < NATIVE_MAX_FILES) {
+        size_t n = strcspn(paths, "\n");
+        snprintf(chosen[count++], LIBRARY_PATH_SIZE, "%.*s", (int)n, paths);
+        paths += n;
+        if (*paths) paths++;
+    }
+    NativeOpened done = dialog ? opened : dropped;
+    void *data = dialog ? opened_data : dropped_data;
+    if (dialog) opened = NULL;
+    if (done) done(data, chosen, count);
+}
+
+void native_on_drop(NativeOpened done, void *data)
+{
+    dropped = done;
+    dropped_data = data;
+    web_listen();
+}
 
 void native_maximize(void)
 {
@@ -172,11 +229,10 @@ void native_maximize(void)
 
 int native_open(int kind, NativeOpened done, void *data)
 {
-    (void)kind;
-    (void)done;
-    (void)data;
-    (void)chosen;
-    return NATIVE_UNSUPPORTED;
+    opened = done;
+    opened_data = data;
+    web_pick(kind == NATIVE_DISCS);
+    return 0;
 }
 
 int native_save(const char *name, NativeSaved done, void *data)
