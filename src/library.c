@@ -237,7 +237,10 @@ static const char *remember(Library *library, const char *path, int first)
     while (index < library->source_count && strcmp(library->sources[index], full) != 0) index++;
     if (index == library->source_count) {
         char (*more)[LIBRARY_PATH_SIZE] = realloc(library->sources, (size_t)(index + 1) * sizeof *more);
-        if (!more) return "out of memory";
+        if (!more) {
+            while (library->replays.count > first) replay_free(&library->replays.items[--library->replays.count]);
+            return "out of memory";
+        }
         library->sources = more;
         memcpy(library->sources[library->source_count++], full, sizeof full);
     }

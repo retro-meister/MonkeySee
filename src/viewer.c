@@ -128,6 +128,7 @@ static void clear_library(Viewer *v, int game)
 {
     if (game) library_clear_disc(v->library, game);
     else {
+        v->pending = -1;
         library_clear_cards(v->library);
         v->browser.known_count = 0;
         v->browser.selected = -1;
@@ -387,10 +388,10 @@ static void viewer_event(const sapp_event *event, void *data)
 static void viewer_cleanup(void *data)
 {
     Viewer *v = data;
-    close_playback(v);
 #ifdef VIEWER_EXPORT
     export_cancel(&v->export);
 #endif
+    close_playback(v);
     renderer_free(&v->renderer);
     browser_free(&v->browser);
     library_free(v->library);
