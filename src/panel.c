@@ -103,6 +103,13 @@ static void text(const PanelPlace *at, float x, float y, float size, const char 
     panel_text(at, x, y, size, s, c.r, c.g, c.b);
 }
 
+static void bold(const PanelPlace *at, float x, float y, float size, const char *s, Color c)
+{
+    float pixel = fmaxf(1.0f, roundf(size * at->scale / 8.0f)), shift = fmaxf(1.0f, floorf(pixel / 2.0f));
+    text(at, x, y, size, s, c);
+    text(at, x + shift / at->scale, y, size, s, c);
+}
+
 static StickInput stick_at(const Panel *p, int i)
 {
     return p->inputs[i].input_applied ? p->inputs[i].stick : (StickInput){0, 0};
@@ -168,13 +175,14 @@ void panel_draw(const Panel *p, sgl_pipeline pipeline, const PanelPlace *at, int
         float size = tall ? 24 : 16;
         text(at, tall ? gx - size * (float)strlen(label) * 0.5f : 30, tall ? 40 : 9, size, label, TEXT);
     }
-    float row = tall ? 24 : 18, column = tall ? (width - 48) / 3 : 125;
+    float row = tall ? fminf(26, (width - 48) / 20) : 18;
+    float fx = tall ? (width - 20 * row) / 2 : tx, xx = tall ? fx + 8 * row : tx + 125, yx = tall ? xx + 7 * row : tx + 250;
     snprintf(buf, sizeof buf, "F %d", frame);
-    text(at, tx, ty, row, buf, TEXT);
+    bold(at, fx, ty, row, buf, TEXT);
     snprintf(buf, sizeof buf, "X %d", now.x);
-    text(at, tx + column, ty, row, buf, X_COLOR);
+    bold(at, xx, ty, row, buf, X_COLOR);
     snprintf(buf, sizeof buf, "Y %d", now.y);
-    text(at, tx + 2 * column, ty, row, buf, Y_COLOR);
+    bold(at, yx, ty, row, buf, Y_COLOR);
     snprintf(buf, sizeof buf, "TELEPORTS %d", p->jumps[frame]);
     float size = tall ? 24 : 14;
     text(at, tall ? gx - size * (float)strlen(buf) * 0.5f : tx, cy, size, buf, p->jumps[frame] ? JUMP : TEXT);
