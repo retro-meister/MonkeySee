@@ -356,7 +356,9 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
     at(1, 0);
     sdtx_puts("MONKEYSEE");
     text_color(DIM);
-    sdtx_puts(" by " MONKEYSEE_AUTHOR);
+    sdtx_puts(" by ");
+    text_color(WHITE);
+    sdtx_puts(MONKEYSEE_AUTHOR);
     char text[64];
     snprintf(text, sizeof text, "%d/%d", shown, b->library->replays.count);
     text_color(DIM);
