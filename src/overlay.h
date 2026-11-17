@@ -10,6 +10,17 @@
 #define OVERLAY_WIDE_WIDTH 480
 #define OVERLAY_WIDE_HEIGHT 1080
 
-void overlay_draw(uint8_t *pixels, int wide, const RecoveredFrame *inputs, int count, int frame, const char *label);
+typedef struct {
+    uint8_t *base;
+    int *jumps;
+    int wide;
+    int width;
+    int height;
+} Overlay;
+
+const char *overlay_init(Overlay *overlay, int wide, const RecoveredFrame *inputs, int count);
+void overlay_free(Overlay *overlay);
+void overlay_draw(const Overlay *overlay, uint8_t *pixels, const RecoveredFrame *inputs, int count, int frame,
+                  const char *label);
 
 #endif

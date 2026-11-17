@@ -607,19 +607,23 @@ static const char *pipe_overlay(const char *command, const char *label, const Re
                                 int wide)
 {
     size_t size = wide ? (size_t)OVERLAY_WIDE_WIDTH * OVERLAY_WIDE_HEIGHT : (size_t)OVERLAY_WIDTH * OVERLAY_HEIGHT;
+    Overlay overlay;
+    const char *err = overlay_init(&overlay, wide, inputs, count);
+    if (err) return err;
     uint8_t *pixels = malloc(size * 4);
-    if (!pixels) return "out of memory";
-    FILE *ffmpeg = open_command(command, "w");
+    FILE *ffmpeg = pixels ? open_command(command, "w") : NULL;
     if (!ffmpeg) {
         free(pixels);
-        return "cannot run ffmpeg";
+        overlay_free(&overlay);
+        return pixels ? "cannot run ffmpeg" : "out of memory";
     }
     int ok = 1;
     for (int i = 0; i < count && ok; i++) {
-        overlay_draw(pixels, wide, inputs, count, i, label);
+        overlay_draw(&overlay, pixels, inputs, count, i, label);
         ok = fwrite(pixels, 4, size, ffmpeg) == size;
     }
     free(pixels);
+    overlay_free(&overlay);
     int status = close_command(ffmpeg);
     if (status != 0 || !ok) return "ffmpeg failed; is it installed?";
     return NULL;
@@ -885,11 +889,10 @@ const char *video_record(const char *iso_path, const Replay *replay, const Recov
     return err;
 }
 
-const char *video_inputs(const Replay *replay, const RecoveredFrame *inputs, int count, int wide, const char *out_path)
+const char *video_encode(int width, int height, int frames, VideoDraw draw, void *data, const char *out_path)
 {
-    int width = wide ? OVERLAY_WIDE_WIDTH : OVERLAY_WIDTH, height = wide ? OVERLAY_WIDE_HEIGHT : OVERLAY_HEIGHT;
     char ffmpeg_q[QUOTED_SIZE], out_q[QUOTED_SIZE], command[3 * QUOTED_SIZE];
-    if (count < 1) return "no recovered inputs to draw";
+    if (frames < 1) return "no frames to encode";
     ffmpeg_program(ffmpeg_q);
     if (!quote(out_q, out_path)) return "the output path contains characters that can't be passed to ffmpeg";
     if (snprintf(command, sizeof command,
@@ -897,5 +900,46 @@ const char *video_inputs(const Replay *replay, const RecoveredFrame *inputs, int
                  "-c:v libx264 -crf 18 -pix_fmt yuv420p %s",
                  ffmpeg_q, width, height, out_q) >= (int)sizeof command)
         return "ffmpeg command is too long";
-    return pipe_overlay(command, replay->label, inputs, count, wide);
+    size_t size = (size_t)width * height;
+    uint8_t *pixels = calloc(size, 4);
+    if (!pixels) return "out of memory";
+    FILE *ffmpeg = open_command(command, "w");
+    if (!ffmpeg) {
+        free(pixels);
+        return "cannot run ffmpeg";
+    }
+    const char *err = NULL;
+    int ok = 1;
+    for (int i = 0; i < frames && ok && !err; i++) {
+        err = draw(data, i, pixels);
+        if (!err) ok = fwrite(pixels, 4, size, ffmpeg) == size;
+    }
+    free(pixels);
+    int status = close_command(ffmpeg);
+    if (err) return err;
+    if (status != 0 || !ok) return "ffmpeg failed; is it installed?";
+    return NULL;
+}
+
+typedef struct {
+    Overlay overlay;
+    const Replay *replay;
+    const RecoveredFrame *inputs;
+    int count;
+} InputsVideo;
+
+static const char *draw_inputs(void *data, int frame, uint8_t *pixels)
+{
+    const InputsVideo *v = data;
+    overlay_draw(&v->overlay, pixels, v->inputs, v->count, frame, v->replay->label);
+    return NULL;
+}
+
+const char *video_inputs(const Replay *replay, const RecoveredFrame *inputs, int count, int wide, const char *out_path)
+{
+    InputsVideo v = {.replay = replay, .inputs = inputs, .count = count};
+    const char *err = overlay_init(&v.overlay, wide, inputs, count);
+    if (!err) err = video_encode(v.overlay.width, v.overlay.height, count, draw_inputs, &v, out_path);
+    overlay_free(&v.overlay);
+    return err;
 }

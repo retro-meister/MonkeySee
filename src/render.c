@@ -1,7 +1,11 @@
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
+#include "offscreen.h"
+#include "overlay.h"
 #include "render.h"
+#include "video.h"
 #include "sokol_app.h"
 #include "sokol_glue.h"
 #include "sokol_log.h"
@@ -10,6 +14,7 @@
 #define PI_F 3.14159265358979323846f
 #define INPUT_HISTORY 120
 #define INPUT_TRAIL 20
+#define VIDEO_SAMPLES 4
 
 static void render_log(const char *tag, uint32_t level, uint32_t item, const char *message,
                        uint32_t line, const char *filename, void *data)
@@ -81,7 +86,7 @@ static void cylinder(float radius, float height)
     sgl_end();
 }
 
-const char *renderer_init(Renderer *r, const Stage *stage)
+const char *renderer_init(Renderer *r, const Stage *stage, sg_environment environment)
 {
     r->mesh_count = stage->group_count;
     r->meshes = calloc(r->mesh_count ? (size_t)r->mesh_count : 1, sizeof *r->meshes);
@@ -107,7 +112,7 @@ const char *renderer_init(Renderer *r, const Stage *stage)
             mesh->shades[i] = 0.45f + 0.4f * fabsf(t->normal.y) + 0.12f * t->normal.z;
         }
     }
-    sg_setup(&(sg_desc){.environment = sglue_environment(), .logger = {.func = render_log, .user_data = r}});
+    sg_setup(&(sg_desc){.environment = environment, .logger = {.func = render_log, .user_data = r}});
     r->initialized = 1;
     if (!sg_isvalid() || r->error) return "graphics initialization failed";
     sgl_setup(&(sgl_desc_t){.max_vertices = vertices, .logger = {.func = render_log, .user_data = r}});
@@ -404,6 +409,23 @@ static void game_hud(Renderer *r, const Playback *p, float w, float h, float x, 
     sdtx_set_context(SDTX_DEFAULT_CONTEXT);
 }
 
+void renderer_scene(Renderer *r, const Playback *p, int x, int y, int width, int height, int wireframe)
+{
+    sgl_defaults();
+    sgl_viewport(x, y, width, height, true);
+    sgl_matrix_mode_projection(); sgl_perspective(sgl_rad(59.996337f), (float)width / (float)height, 0.1f, 20000.0f);
+    sgl_matrix_mode_modelview();
+    const Camera *c = &p->session.sim.camera;
+    sgl_lookat(c->eye.x, c->eye.y, c->eye.z, c->look.x, c->look.y, c->look.z, 0, 1, 0);
+    Mtx tilt = mtx_translation(p->session.sim.ball.pos);
+    mtx_rotate_x(&tilt, (int16_t)((double)p->world.tilt.x * 0.6));
+    mtx_rotate_z(&tilt, (int16_t)((double)p->world.tilt.z * 0.6));
+    Vec pos = p->session.sim.ball.pos;
+    mtx_translate(&tilt, (Vec){-pos.x, -pos.y, -pos.z});
+    matrix(&tilt);
+    scene(r, &p->session.sim, wireframe);
+}
+
 const char *renderer_frame(Renderer *r, const Playback *p, int paused, float speed, int wireframe,
                      const char *error, const char *notice, int saved_frame)
 {
@@ -415,19 +437,8 @@ const char *renderer_frame(Renderer *r, const Playback *p, int paused, float spe
     if (scene_height > height) { scene_height = height; scene_width = scene_height * 4 / 3; }
     if (scene_width < 1) scene_width = 1;
     if (scene_height < 1) scene_height = 1;
-    sgl_defaults();
-    sgl_viewport(panel_width + (game_width - scene_width) / 2, (height - scene_height) / 2, scene_width, scene_height, true);
-    sgl_matrix_mode_projection(); sgl_perspective(sgl_rad(59.996337f), (float)scene_width / (float)scene_height, 0.1f, 20000.0f);
-    sgl_matrix_mode_modelview();
-    const Camera *c = &p->session.sim.camera;
-    sgl_lookat(c->eye.x, c->eye.y, c->eye.z, c->look.x, c->look.y, c->look.z, 0, 1, 0);
-    Mtx tilt = mtx_translation(p->session.sim.ball.pos);
-    mtx_rotate_x(&tilt, (int16_t)((double)p->world.tilt.x * 0.6));
-    mtx_rotate_z(&tilt, (int16_t)((double)p->world.tilt.z * 0.6));
-    Vec pos = p->session.sim.ball.pos;
-    mtx_translate(&tilt, (Vec){-pos.x, -pos.y, -pos.z});
-    matrix(&tilt);
-    scene(r, &p->session.sim, wireframe);
+    renderer_scene(r, p, panel_width + (game_width - scene_width) / 2, (height - scene_height) / 2, scene_width,
+                   scene_height, wireframe);
     sgl_viewport(0, 0, width, height, true);
     overlay(r, p, w, h, paused, speed, error, notice, saved_frame);
     game_hud(r, p, w, h, (float)(panel_width + (game_width - scene_width) / 2) / dpi,
@@ -437,4 +448,81 @@ const char *renderer_frame(Renderer *r, const Playback *p, int paused, float spe
     sg_begin_pass(&(sg_pass){.action = action, .swapchain = sglue_swapchain()});
     sgl_draw(); sdtx_draw(); sdtx_context_draw(r->hud); sg_end_pass(); sg_commit();
     return r->error;
+}
+
+typedef struct {
+    Renderer renderer;
+    Offscreen offscreen;
+    Overlay overlay;
+    Playback *playback;
+    uint8_t *panel;
+    int width;
+    int scene_x;
+    int scene_y;
+    int panel_x;
+    int panel_y;
+    int panel_width;
+    int panel_height;
+} SimVideo;
+
+static const char *draw_sim_frame(void *data, int frame, uint8_t *pixels)
+{
+    SimVideo *v = data;
+    Playback *p = v->playback;
+    const char *err = playback_step(p);
+    if (err) return err;
+    renderer_scene(&v->renderer, p, 0, 0, v->offscreen.width, v->offscreen.height, 0);
+    if (sgl_error().any) return "geometry buffer limit reached";
+    sg_pass_action action = {.colors[0] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {0.08f, 0.12f, 0.18f, 1}}};
+    sg_begin_pass(&(sg_pass){.action = action, .attachments = v->offscreen.attachments});
+    sgl_draw();
+    sg_end_pass();
+    sg_commit();
+    if (v->renderer.error) return v->renderer.error;
+    err = offscreen_read(&v->offscreen, pixels + ((size_t)v->scene_y * v->width + v->scene_x) * 4, v->width * 4);
+    if (err) return err;
+    overlay_draw(&v->overlay, v->panel, p->inputs, p->verified, frame, p->replay.label);
+    for (int y = 0; y < v->panel_height; y++)
+        memcpy(pixels + ((size_t)(v->panel_y + y) * v->width + v->panel_x) * 4,
+               v->panel + (size_t)y * v->panel_width * 4, (size_t)v->panel_width * 4);
+    return NULL;
+}
+
+const char *render_video(Playback *p, int wide, const char *out_path)
+{
+    SimVideo v = {.playback = p};
+    int scene_width, scene_height, height;
+    if (wide) {
+        v.panel_width = OVERLAY_WIDE_WIDTH;
+        v.panel_height = OVERLAY_WIDE_HEIGHT;
+        scene_width = 1440;
+        scene_height = 1080;
+        v.scene_x = v.panel_width;
+        v.width = v.panel_width + scene_width;
+        height = scene_height;
+    } else {
+        v.panel_width = OVERLAY_WIDTH;
+        v.panel_height = OVERLAY_HEIGHT;
+        scene_width = 640;
+        scene_height = 480;
+        v.panel_y = scene_height;
+        v.width = scene_width;
+        height = scene_height + v.panel_height;
+    }
+    sg_environment environment;
+    const char *err = playback_seek(p, 0);
+    if (!err) err = offscreen_environment(&v.offscreen, VIDEO_SAMPLES, &environment);
+    if (!err) err = renderer_init(&v.renderer, &p->session.stage, environment);
+    if (!err) err = offscreen_targets(&v.offscreen, scene_width, scene_height);
+    if (!err) err = overlay_init(&v.overlay, wide, p->inputs, p->verified);
+    if (!err) {
+        v.panel = malloc((size_t)v.panel_width * v.panel_height * 4);
+        if (!v.panel) err = "out of memory";
+    }
+    if (!err) err = video_encode(v.width, height, p->verified, draw_sim_frame, &v, out_path);
+    free(v.panel);
+    overlay_free(&v.overlay);
+    renderer_free(&v.renderer);
+    offscreen_free(&v.offscreen);
+    return err;
 }

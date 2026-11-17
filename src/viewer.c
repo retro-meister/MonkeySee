@@ -4,6 +4,7 @@
 #include "sokol_app.h"
 #include "sokol_log.h"
 #include "render.h"
+#include "sokol_glue.h"
 #include "viewer.h"
 
 typedef struct {
@@ -24,7 +25,7 @@ static const float speeds[] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f};
 static void viewer_init(void *data)
 {
     Viewer *v = data;
-    v->error = renderer_init(&v->renderer, &v->playback->session.stage);
+    v->error = renderer_init(&v->renderer, &v->playback->session.stage, sglue_environment());
     v->initialized = !v->error;
     if (v->error) { fprintf(stderr, "monkeysee: %s\n", v->error); sapp_request_quit(); }
 }

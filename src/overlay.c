@@ -1,5 +1,6 @@
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "overlay.h"
@@ -134,23 +135,34 @@ static int teleport(const RecoveredFrame *inputs, int count, int i)
     return input_teleport(inputs, count, i, 0) || input_teleport(inputs, count, i, 1);
 }
 
-void overlay_draw(uint8_t *pixels, int wide, const RecoveredFrame *inputs, int count, int frame, const char *label)
+static void layout(int wide, float *gx, float *gy, float *gs, int *g0, int *g1, int *gt, int *gb)
 {
-    Canvas c = {pixels, wide ? OVERLAY_WIDE_WIDTH : OVERLAY_WIDTH, wide ? OVERLAY_WIDE_HEIGHT : OVERLAY_HEIGHT};
-    memset(pixels, 0, (size_t)c.width * c.height * 4);
-    const float gx = wide ? 240 : 130, gy = wide ? 300 : 130, gs = (wide ? 190.0f : 100.0f) / STICK_MAX;
-    const int g0 = wide ? 24 : 260, g1 = wide ? 456 : 625, gt = wide ? 600 : 40, gb = wide ? 980 : 230;
-    const int tx = wide ? 24 : g0, ty = wide ? 530 : 12, cy = wide ? 1010 : 238, ly = wide ? 40 : 9, lx = 30;
-    int jumps = 0;
-    for (int i = 1; i <= frame; i++) jumps += teleport(inputs, count, i);
-    int jump = teleport(inputs, count, frame);
-    rect(&c, 0, 0, c.width, c.height, BACKGROUND);
-    if (jump) {
-        rect(&c, 0, 0, c.width, 4, JUMP);
-        rect(&c, 0, c.height - 4, c.width, c.height, JUMP);
-        rect(&c, 0, 0, 4, c.height, JUMP);
-        rect(&c, c.width - 4, 0, c.width, c.height, JUMP);
+    *gx = wide ? 240 : 130;
+    *gy = wide ? 300 : 130;
+    *gs = (wide ? 190.0f : 100.0f) / STICK_MAX;
+    *g0 = wide ? 24 : 260;
+    *g1 = wide ? 456 : 625;
+    *gt = wide ? 600 : 40;
+    *gb = wide ? 980 : 230;
+}
+
+const char *overlay_init(Overlay *o, int wide, const RecoveredFrame *inputs, int count)
+{
+    o->wide = wide;
+    o->width = wide ? OVERLAY_WIDE_WIDTH : OVERLAY_WIDTH;
+    o->height = wide ? OVERLAY_WIDE_HEIGHT : OVERLAY_HEIGHT;
+    o->base = calloc((size_t)o->width * o->height, 4);
+    o->jumps = calloc(count > 0 ? (size_t)count : 1, sizeof *o->jumps);
+    if (!o->base || !o->jumps) {
+        overlay_free(o);
+        return "out of memory";
     }
+    for (int i = 1; i < count; i++) o->jumps[i] = o->jumps[i - 1] + teleport(inputs, count, i);
+    float gx, gy, gs;
+    int g0, g1, gt, gb;
+    layout(wide, &gx, &gy, &gs, &g0, &g1, &gt, &gb);
+    Canvas c = {o->base, o->width, o->height};
+    rect(&c, 0, 0, c.width, c.height, BACKGROUND);
     float r = STICK_MAX * gs;
     line(&c, gx - r, gy - r, gx + r, gy - r, 2, GATE);
     line(&c, gx + r, gy - r, gx + r, gy + r, 2, GATE);
@@ -158,6 +170,37 @@ void overlay_draw(uint8_t *pixels, int wide, const RecoveredFrame *inputs, int c
     line(&c, gx - r, gy + r, gx - r, gy - r, 2, GATE);
     line(&c, gx - r, gy, gx + r, gy, 1, GRID);
     line(&c, gx, gy - r, gx, gy + r, 1, GRID);
+    rect(&c, g0, gt, g1, gb, SHADE);
+    line(&c, g0, (gt + gb) / 2.0f, g1, (gt + gb) / 2.0f, 1, GRID);
+    return NULL;
+}
+
+void overlay_free(Overlay *o)
+{
+    free(o->base);
+    free(o->jumps);
+    o->base = NULL;
+    o->jumps = NULL;
+}
+
+void overlay_draw(const Overlay *o, uint8_t *pixels, const RecoveredFrame *inputs, int count, int frame,
+                  const char *label)
+{
+    int wide = o->wide;
+    Canvas c = {pixels, o->width, o->height};
+    memcpy(pixels, o->base, (size_t)c.width * c.height * 4);
+    float gx, gy, gs;
+    int g0, g1, gt, gb;
+    layout(wide, &gx, &gy, &gs, &g0, &g1, &gt, &gb);
+    const int tx = wide ? 24 : g0, ty = wide ? 530 : 12, cy = wide ? 1010 : 238, ly = wide ? 40 : 9, lx = 30;
+    int jumps = o->jumps[frame];
+    int jump = teleport(inputs, count, frame);
+    if (jump) {
+        rect(&c, 0, 0, c.width, 4, JUMP);
+        rect(&c, 0, c.height - 4, c.width, c.height, JUMP);
+        rect(&c, 0, 0, 4, c.height, JUMP);
+        rect(&c, c.width - 4, 0, c.width, c.height, JUMP);
+    }
     for (int k = TRAIL_FRAMES; k >= 1; k--) {
         int a = frame - k, b = a + 1;
         if (a < 0) continue;
@@ -168,9 +211,7 @@ void overlay_draw(uint8_t *pixels, int wide, const RecoveredFrame *inputs, int c
     }
     StickInput now = stick_at(inputs, frame);
     disc(&c, gx + now.x * gs, gy - now.y * gs, 9, jump ? JUMP : STICK);
-    rect(&c, g0, gt, g1, gb, SHADE);
     float mid = (gt + gb) / 2.0f, step = (float)(g1 - g0) / (HISTORY_FRAMES - 1), unit = (gb - gt) / 2.0f / STICK_MAX;
-    line(&c, g0, mid, g1, mid, 1, GRID);
     for (int k = HISTORY_FRAMES - 1; k >= 1; k--) {
         int a = frame - k, b = a + 1;
         if (a < 0) continue;
