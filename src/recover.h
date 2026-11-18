@@ -32,6 +32,7 @@ typedef struct {
 } RecoveredFrame;
 
 int input_teleport(const RecoveredFrame *inputs, int count, int frame, int axis);
+float input_jitter(const RecoveredFrame *inputs, int count);
 const char *recover_replay(Sim *sim, const Replay *replay, RecoveredFrame *frames, int *recovered,
                            Mismatch *mismatch);
 

@@ -67,13 +67,18 @@ const char *browser_refresh(Browser *b)
     if (order) b->order = order;
     int *verified = realloc(b->verified, count * sizeof *verified);
     if (verified) b->verified = verified;
+    float *jitter = realloc(b->jitter, count * sizeof *jitter);
+    if (jitter) b->jitter = jitter;
     int *numbers = realloc(b->numbers, count * sizeof *numbers);
     if (numbers) b->numbers = numbers;
-    if (!rows || !order || !verified || !numbers) {
+    if (!rows || !order || !verified || !jitter || !numbers) {
         free(rows);
         return "out of memory";
     }
-    for (int i = b->known_count; i < list->count; i++) b->verified[i] = -1;
+    for (int i = b->known_count; i < list->count; i++) {
+        b->verified[i] = -1;
+        b->jitter[i] = -1;
+    }
     b->known_count = list->count;
     for (int i = sorted ? list->count : 0; i < list->count; i++) {
         int k = i;
@@ -102,9 +107,11 @@ const char *browser_refresh(Browser *b)
     return NULL;
 }
 
-void browser_set_verified(Browser *b, int replay, int verified)
+void browser_set_result(Browser *b, int replay, int verified, float jitter)
 {
-    if (replay >= 0 && replay < b->known_count) b->verified[replay] = verified;
+    if (replay < 0 || replay >= b->known_count) return;
+    b->verified[replay] = verified;
+    b->jitter[replay] = jitter;
 }
 
 static int group_start(const Browser *b, int row)
@@ -240,6 +247,13 @@ static void text_color(int kind)
 
 enum { WHITE, AMBER, BLUE, RED, DIM, DARK };
 
+static void jitter_color(float jitter)
+{
+    float t = fminf(fmaxf(jitter, 0), 1);
+    if (t < 0.5f) sdtx_color3f(0.35f + 1.3f * t, 0.85f, 0.4f - 0.2f * t);
+    else sdtx_color3f(1, 0.85f - 1.0f * (t - 0.5f), 0.3f);
+}
+
 static const char *base_name(const char *path)
 {
     const char *name = path;
@@ -299,6 +313,11 @@ static void draw_row(const Browser *b, int row, float x, float y, int cols)
     else sdtx_printf(" %6s", "--");
     int verified = b->verified[index];
     if (verified < 0) return;
+    float jitter = b->jitter[index];
+    if (selected) text_color(DARK);
+    else jitter_color(jitter);
+    if (verified) sdtx_printf(" %4.2f", jitter);
+    else sdtx_printf(" %4s", "--");
     text_color(selected ? DARK : verified == r->frame_count ? BLUE : RED);
     sdtx_puts(verified == r->frame_count ? " OK" : " DESYNC");
 }
@@ -316,8 +335,8 @@ static void draw_detail(const Browser *b, float x, float y)
     else sdtx_printf("SMB%d  %s", r->game, replay_course(r));
     upper(text, sizeof text, replay_outcome(r));
     format_time(time, sizeof time, r);
-    const char *keys[] = {"OUTCOME", "TIME LEFT", "FRAMES", "CHARACTER", "SCORE", "CHECKSUM"};
-    for (int i = 0; i < 6; i++) {
+    const char *keys[] = {"OUTCOME", "TIME LEFT", "FRAMES", "CHARACTER", "SCORE", "JITTER", "CHECKSUM"};
+    for (int i = 0; i < 7; i++) {
         text_color(DIM);
         at(x, y + 3 + i);
         sdtx_printf("%-11s", keys[i]);
@@ -331,7 +350,13 @@ static void draw_detail(const Browser *b, float x, float y)
             if (score_known(r)) sdtx_printf("%d", r->stage_score);
             else sdtx_puts("--");
             break;
-        case 5: text_color(r->crc_ok ? WHITE : RED); sdtx_puts(r->crc_ok ? "OK" : "BAD"); break;
+        case 5:
+            if (b->verified[b->rows[b->selected]] > 0) {
+                jitter_color(b->jitter[b->rows[b->selected]]);
+                sdtx_printf("%.2f", b->jitter[b->rows[b->selected]]);
+            } else sdtx_puts("--");
+            break;
+        case 6: text_color(r->crc_ok ? WHITE : RED); sdtx_puts(r->crc_ok ? "OK" : "BAD"); break;
         }
     }
 }
@@ -342,7 +367,7 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
     float dpi = sapp_dpi_scale(), w = sapp_widthf() / dpi, h = sapp_heightf() / dpi;
     float font = fmaxf(1.0f, floorf(fminf(h / 360.0f, w / 680.0f) * dpi) / dpi), cell = 8 * font;
     int cols = (int)(w / cell), lines = (int)(h / cell);
-    int wide = cols >= 76, list_cols = wide ? 42 : cols, list_line = 5;
+    int wide = cols >= 76, list_cols = wide ? 47 : cols, list_line = 5;
     lines = (int)((float)lines / ROW_SPACING - 0.5f);
     float list_y = line_top((float)list_line, cell), list_width = (float)list_cols * cell, row_height = cell * ROW_SPACING;
     b->visible = lines - list_line - 3;
@@ -413,6 +438,12 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
         sdtx_printf("%s %d", filter_names[f], counts[f]);
         x += (float)snprintf(NULL, 0, "%s %d", filter_names[f], counts[f]) + 2;
     }
+    if (b->row_count) {
+        snprintf(text, sizeof text, "%4s %-5s %-8s %5s %6s %4s %s", "#", "LABEL", "OUTCOME", "LEFT", "SCORE", "JIT", "SYNC");
+        text_color(DIM);
+        at(1, (float)(list_line - 1));
+        sdtx_printf("%.*s", list_cols - 3, text);
+    }
     if (!b->library->replays.count) {
         text_color(WHITE);
         at(1, (float)list_line);
@@ -441,7 +472,7 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
         if (ui_button(ui, detail * cell, line_top((float)(lines - 7), cell) + gap, (float)(cols - 1) * cell - detail * cell,
                       tall, cell, "PLAY ALL"))
             action = BROWSER_PLAY_ALL;
-        float clear = 15 * cell, left = detail * cell, right = (float)(cols - 1) * cell, small = 9 * cell;
+        float clear = 14 * cell, left = detail * cell, right = (float)(cols - 1) * cell, small = 9 * cell;
         if (!export_label) ui_button_off(ui, left, top, right - left - clear - cell, tall, cell, "EXPORT ALL TO VIDEO", "DESKTOP ONLY");
         else if (ui_button(ui, left, top, right - left - clear - cell, tall, cell, export_label)) action = BROWSER_EXPORT_ALL;
         if (ui_button(ui, right - clear, top, clear, tall, cell, "CLEAR REPLAYS")) action = BROWSER_CLEAR_CARDS;
@@ -479,6 +510,7 @@ void browser_free(Browser *b)
 {
     free(b->rows);
     free(b->verified);
+    free(b->jitter);
     free(b->order);
     free(b->numbers);
     memset(b, 0, sizeof *b);

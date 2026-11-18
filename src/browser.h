@@ -20,6 +20,7 @@ typedef struct {
     int *rows;
     int row_count;
     int *verified;
+    float *jitter;
     int *numbers;
     int *order;
     int order_count;
@@ -34,7 +35,7 @@ typedef struct {
 
 void browser_init(Browser *browser, const Library *library);
 const char *browser_refresh(Browser *browser);
-void browser_set_verified(Browser *browser, int replay, int verified);
+void browser_set_result(Browser *browser, int replay, int verified, float jitter);
 int browser_event(Browser *browser, const sapp_event *event);
 int browser_next(Browser *browser, int replay);
 int browser_draw(Browser *browser, Renderer *renderer, Ui *ui, const char *status, const char *export_label);

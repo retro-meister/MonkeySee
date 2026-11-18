@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 #include "sokol_app.h"
 #include "sokol_log.h"
@@ -33,6 +34,7 @@ typedef struct {
     int dialog;
     int dialog_kinds;
     int play_all;
+    int scan;
     int current;
     double hold;
     int advance;
@@ -88,7 +90,7 @@ static void open_replay(Viewer *v, int index)
         set_status(v, err);
         return;
     }
-    browser_set_verified(&v->browser, index, p->verified);
+    browser_set_result(&v->browser, index, p->verified, input_jitter(p->inputs, p->verified));
     v->current = index;
     v->hold = 0;
     set_status(v, NULL);
@@ -97,6 +99,25 @@ static void open_replay(Viewer *v, int index)
     v->accumulator = 0;
     v->error = NULL;
     v->notice = NULL;
+}
+
+static void scan_replays(Viewer *v)
+{
+    clock_t start = clock();
+    const Replays *list = &v->library->replays;
+    while (v->scan < list->count && (clock() - start) * 1000 < 8 * (clock_t)CLOCKS_PER_SEC) {
+        int index = v->scan++;
+        const Replay *r = &list->items[index];
+        if (v->browser.verified[index] != -1 || !v->library->discs.score[r->game]) continue;
+        Playback *p = calloc(1, sizeof *p);
+        const char *err = p ? playback_load(v->library->discs.path[r->game], r, p) : "out of memory";
+        if (err) browser_set_result(&v->browser, index, 0, 0);
+        else {
+            browser_set_result(&v->browser, index, p->verified, input_jitter(p->inputs, p->verified));
+            playback_free(p);
+        }
+        free(p);
+    }
 }
 
 static void play_from(Viewer *v, int index)
@@ -142,6 +163,7 @@ static const char *update_export(Viewer *v)
 
 static void added(Viewer *v)
 {
+    v->scan = 0;
     settings_save(v->library);
     const char *err = browser_refresh(&v->browser);
     if (err) set_status(v, err);
@@ -298,6 +320,7 @@ static void viewer_frame(void *data)
     if (v->playback) {
         playback_frame(v);
     } else {
+        if (v->pending < 0) scan_replays(v);
         int action = browser_draw(&v->browser, &v->renderer, &v->ui, v->status[0] ? v->status : NULL, export_label);
         if (action == BROWSER_OPEN_CARDS) open_files(v, NATIVE_CARDS);
         else if (action == BROWSER_OPEN_DISCS) open_files(v, NATIVE_DISCS);
