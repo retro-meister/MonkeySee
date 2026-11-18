@@ -318,10 +318,23 @@ int replay_compare(const Replay *a, const Replay *b)
     return strcmp(a->name, b->name);
 }
 
+int replay_time_left(const Replay *replay)
+{
+    int ends = REPLAY_GOAL | REPLAY_FALLOUT | REPLAY_TIMEOVER;
+    if (replay->game == GAME_SMB1 && (replay->flags & REPLAY_BONUS) && !(replay->flags & ends)) {
+        for (int i = 0; i < replay->frame_count; i++)
+            if (replay->frames[i].ball_flags & REPLAY_BALL_BONUS_CLEAR) return replay->timer_start - i + 1;
+        return -1;
+    }
+    if (replay->timer_end < 0 || replay->timer_end > replay->timer_start) return -1;
+    return replay->timer_end;
+}
+
 const char *replay_outcome(const Replay *replay)
 {
-    if (replay->flags & REPLAY_GOAL) return "goal";
+    if (replay->flags & REPLAY_GOAL) return replay->flags & REPLAY_BONUS && replay->game == GAME_SMB2 ? "perfect" : "goal";
     if (replay->flags & REPLAY_FALLOUT) return "fallout";
     if (replay->flags & REPLAY_TIMEOVER) return "timeover";
+    if (replay->flags & REPLAY_BONUS) return "perfect";
     return "?";
 }

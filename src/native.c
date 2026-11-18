@@ -174,10 +174,53 @@ static int skipped;
 EM_JS(void, web_listen, (void), {
     let next = 0;
     const stored = new Map();
-    Module.monkeyseeFiles = async function(files, dialog) {
+    const handles = new Map();
+    const database = () => new Promise((resolve, reject) => {
+        const request = indexedDB.open("monkeysee", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("files");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    const remember = async function() {
+        try {
+            const db = await database();
+            db.transaction("files", "readwrite").objectStore("files").put(Array.from(handles.values()), "handles");
+        } catch (e) {
+        }
+    };
+    const recall = async function() {
+        try {
+            const db = await database();
+            return await new Promise((resolve, reject) => {
+                const request = db.transaction("files").objectStore("files").get("handles");
+                request.onsuccess = () => resolve(request.result || []);
+                request.onerror = () => reject(request.error);
+            });
+        } catch (e) {
+            return [];
+        }
+    };
+    const fromHandles = async function(list, dialog, failed) {
+        const files = [], kept = [];
+        for (const handle of list) {
+            if (!handle || handle.kind !== "file") {
+                failed++;
+                continue;
+            }
+            try {
+                files.push(await handle.getFile());
+                kept.push(handle);
+            } catch (e) {
+                failed++;
+            }
+        }
+        await Module.monkeyseeFiles(files, dialog, kept, failed);
+    };
+    Module.monkeyseeFiles = async function(files, dialog, picked, failed) {
         const paths = [];
-        let failed = 0;
-        for (const file of files) {
+        failed = failed || 0;
+        for (let i = 0; i < files.length; i++) {
+            const file = files[i];
             const key = file.name + "\n" + file.size + "\n" + file.lastModified;
             let path = stored.get(key);
             if (!path) {
@@ -193,6 +236,7 @@ EM_JS(void, web_listen, (void), {
                     continue;
                 }
             }
+            if (picked && picked[i]) handles.set(path, picked[i]);
             paths.push(path);
         }
         const text = stringToNewUTF8(paths.join("\n"));
@@ -206,22 +250,72 @@ EM_JS(void, web_listen, (void), {
             FS.unlink(path);
             FS.rmdir(path.slice(0, path.lastIndexOf("/")));
             stored.delete(key);
+            handles.delete(path);
         }
+        remember();
+    };
+    Module.monkeyseePick = async function(discs) {
+        const extensions = discs ? [".iso", ".gcm"] : [".gci", ".raw"];
+        if (!window.showOpenFilePicker) {
+            const input = document.createElement("input");
+            input.type = "file";
+            input.multiple = true;
+            input.accept = extensions.join(",");
+            input.onchange = () => Module.monkeyseeFiles(Array.from(input.files), 1);
+            input.click();
+            return;
+        }
+        let list;
+        try {
+            list = await window.showOpenFilePicker({
+                multiple: true,
+                types: [{description: discs ? "Disc images" : "Memory cards", accept: {"application/octet-stream": extensions}}],
+            });
+        } catch (e) {
+            return;
+        }
+        await fromHandles(list, 1, 0);
     };
     window.addEventListener("dragover", (e) => e.preventDefault());
     window.addEventListener("drop", (e) => {
         e.preventDefault();
-        Module.monkeyseeFiles(Array.from(e.dataTransfer.files), 0);
+        const items = Array.from(e.dataTransfer.items);
+        const files = Array.from(e.dataTransfer.files);
+        if (!items.length || !items[0].getAsFileSystemHandle) {
+            Module.monkeyseeFiles(files, 0);
+            return;
+        }
+        const pending = items.map((item) => item.getAsFileSystemHandle());
+        Promise.all(pending).then((list) => fromHandles(list, 0, 0), () => Module.monkeyseeFiles(files, 0));
+    });
+    recall().then(async (list) => {
+        if (!list.length) return;
+        const granted = [];
+        for (const handle of list)
+            if (await handle.queryPermission({mode: "read"}) === "granted") granted.push(handle);
+        if (granted.length === list.length) {
+            fromHandles(list, 0, 0);
+            return;
+        }
+        const ask = async function() {
+            window.removeEventListener("pointerdown", ask, true);
+            window.removeEventListener("keydown", ask, true);
+            const allowed = [];
+            for (const handle of list) {
+                try {
+                    if (await handle.requestPermission({mode: "read"}) === "granted") allowed.push(handle);
+                } catch (e) {
+                }
+            }
+            fromHandles(allowed, 0, 0);
+        };
+        window.addEventListener("pointerdown", ask, true);
+        window.addEventListener("keydown", ask, true);
     });
 });
 
 EM_JS(void, web_pick, (int discs), {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.multiple = true;
-    input.accept = discs ? ".iso,.gcm" : ".gci,.raw";
-    input.onchange = () => Module.monkeyseeFiles(Array.from(input.files), 1);
-    input.click();
+    Module.monkeyseePick(discs);
 });
 
 EM_JS(void, web_release, (const char *keep), {

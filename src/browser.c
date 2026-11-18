@@ -9,8 +9,13 @@
 
 
 #define ROW_SPACING 1.5f
+#define FAST_STEPS 10
 
 enum { FILTER_ALL, FILTER_SMB1, FILTER_SMB2, FILTER_COUNT };
+enum { SORT_NUMBER, SORT_LABEL, SORT_OUTCOME, SORT_LEFT, SORT_SCORE, SORT_JITTER, SORT_SYNC, SORT_COUNT };
+
+static const char *sort_names[] = {"#", "LABEL", "OUTCOME", "LEFT", "SCORE", "JIT", "SYNC"};
+static const int sort_widths[] = {4, 5, 8, 5, 6, 4, 6};
 
 static const char *filter_names[] = {"ALL", "SMB1", "SMB2"};
 
@@ -56,12 +61,81 @@ static int next_replay(const Browser *b, int row, int step)
     return -1;
 }
 
-const char *browser_refresh(Browser *b)
+static int score_known(const Replay *r)
+{
+    return r->crc_ok && r->stage_score >= 0 && r->stage_score <= 999999999;
+}
+
+static int time_known(const Replay *r)
+{
+    return replay_time_left(r) >= 0;
+}
+
+static int sort_known(const Browser *b, int index)
+{
+    const Replay *r = replay_at(b, index);
+    switch (b->sort) {
+    case SORT_LEFT: return time_known(r);
+    case SORT_SCORE: return score_known(r);
+    case SORT_JITTER: return b->verified[index] > 0;
+    case SORT_SYNC: return b->verified[index] >= 0;
+    default: return 1;
+    }
+}
+
+static int sort_compare(const Browser *b, int x, int y)
+{
+    const Replay *r = replay_at(b, x), *s = replay_at(b, y);
+    int known_x = sort_known(b, x), known_y = sort_known(b, y), result = 0;
+    if (known_x != known_y) return known_y - known_x;
+    if (known_x) switch (b->sort) {
+    case SORT_LABEL: result = strcmp(r->label, s->label); break;
+    case SORT_OUTCOME: result = strcmp(replay_outcome(r), replay_outcome(s)); break;
+    case SORT_LEFT: result = (replay_time_left(r) > replay_time_left(s)) - (replay_time_left(r) < replay_time_left(s)); break;
+    case SORT_SCORE: result = (r->stage_score > s->stage_score) - (r->stage_score < s->stage_score); break;
+    case SORT_JITTER: result = (b->jitter[x] > b->jitter[y]) - (b->jitter[x] < b->jitter[y]); break;
+    case SORT_SYNC:
+        result = (b->verified[x] == r->frame_count) - (b->verified[y] == s->frame_count);
+        break;
+    }
+    if (b->descending) result = -result;
+    return result ? result : b->numbers[x] - b->numbers[y];
+}
+
+static void arrange(Browser *b)
 {
     const Replays *list = &b->library->replays;
     int keep = b->selected >= 0 && b->selected < b->row_count ? b->rows[b->selected] : -1;
+    int row_count = 0;
+    const Replay *previous = NULL;
+    for (int i = 0; i < list->count; i++) {
+        const Replay *r = replay_at(b, b->order[i]);
+        b->numbers[b->order[i]] = i;
+        if (!matches(b, r, b->filter)) continue;
+        if (b->sort == SORT_NUMBER && (!previous || !same_group(previous, r))) b->rows[row_count++] = -b->order[i] - 1;
+        b->rows[row_count++] = b->order[i];
+        previous = r;
+    }
+    if (b->sort != SORT_NUMBER)
+        for (int i = 1; i < row_count; i++) {
+            int index = b->rows[i], k = i;
+            for (; k > 0 && sort_compare(b, b->rows[k - 1], index) > 0; k--) b->rows[k] = b->rows[k - 1];
+            b->rows[k] = index;
+        }
+    b->row_count = row_count;
+    b->selected = -1;
+    for (int i = 0; i < row_count && b->selected < 0; i++)
+        if (b->rows[i] >= 0 && b->rows[i] == keep) b->selected = i;
+    if (b->selected < 0) b->selected = next_replay(b, -1, 1);
+    b->dirty = 0;
+}
+
+const char *browser_refresh(Browser *b)
+{
+    const Replays *list = &b->library->replays;
     size_t count = list->count ? (size_t)list->count : 1;
-    int *rows = malloc(2 * count * sizeof *rows);
+    int *rows = realloc(b->rows, 2 * count * sizeof *rows);
+    if (rows) b->rows = rows;
     int sorted = b->order && b->order_count == list->count;
     int *order = sorted ? b->order : realloc(b->order, count * sizeof *order);
     if (order) b->order = order;
@@ -71,10 +145,7 @@ const char *browser_refresh(Browser *b)
     if (jitter) b->jitter = jitter;
     int *numbers = realloc(b->numbers, count * sizeof *numbers);
     if (numbers) b->numbers = numbers;
-    if (!rows || !order || !verified || !jitter || !numbers) {
-        free(rows);
-        return "out of memory";
-    }
+    if (!rows || !order || !verified || !jitter || !numbers) return "out of memory";
     for (int i = b->known_count; i < list->count; i++) {
         b->verified[i] = -1;
         b->jitter[i] = -1;
@@ -86,23 +157,7 @@ const char *browser_refresh(Browser *b)
         order[k] = i;
     }
     b->order_count = list->count;
-    int row_count = 0;
-    const Replay *previous = NULL;
-    for (int i = 0; i < list->count; i++) {
-        const Replay *r = replay_at(b, order[i]);
-        b->numbers[order[i]] = i;
-        if (!matches(b, r, b->filter)) continue;
-        if (!previous || !same_group(previous, r)) rows[row_count++] = -order[i] - 1;
-        rows[row_count++] = order[i];
-        previous = r;
-    }
-    free(b->rows);
-    b->rows = rows;
-    b->row_count = row_count;
-    b->selected = -1;
-    for (int i = 0; i < row_count && b->selected < 0; i++)
-        if (rows[i] >= 0 && rows[i] == keep) b->selected = i;
-    if (b->selected < 0) b->selected = next_replay(b, -1, 1);
+    arrange(b);
     b->follow = 1;
     return NULL;
 }
@@ -112,6 +167,7 @@ void browser_set_result(Browser *b, int replay, int verified, float jitter)
     if (replay < 0 || replay >= b->known_count) return;
     b->verified[replay] = verified;
     b->jitter[replay] = jitter;
+    b->dirty = 1;
 }
 
 static int group_start(const Browser *b, int row)
@@ -138,6 +194,16 @@ int browser_next(Browser *b, int replay)
     return b->rows[row];
 }
 
+static void set_sort(Browser *b, int sort)
+{
+    b->descending = sort == b->sort ? !b->descending : sort == SORT_LEFT || sort == SORT_SCORE || sort == SORT_JITTER;
+    b->sort = sort;
+    arrange(b);
+    b->selected = next_replay(b, -1, 1);
+    b->top = 0;
+    b->follow = 1;
+}
+
 static int key_event(Browser *b, const sapp_event *e)
 {
     size_t n = strlen(b->search);
@@ -146,15 +212,16 @@ static int key_event(Browser *b, const sapp_event *e)
                      e->key_code == SAPP_KEYCODE_BACKSPACE;
     if (e->key_repeat && !repeatable) return BROWSER_NONE;
     switch (e->key_code) {
-    case SAPP_KEYCODE_UP: {
-        int row = next_replay(b, b->selected, -1);
-        if (row < 0 && !e->key_repeat) row = next_replay(b, b->row_count, -1);
-        select_row(b, row);
-        break;
-    }
+    case SAPP_KEYCODE_UP:
     case SAPP_KEYCODE_DOWN: {
-        int row = next_replay(b, b->selected, 1);
-        if (row < 0 && !e->key_repeat) row = next_replay(b, -1, 1);
+        int step = e->key_code == SAPP_KEYCODE_UP ? -1 : 1;
+        int row = next_replay(b, b->selected, step);
+        if (row < 0 && !e->key_repeat) row = next_replay(b, step < 0 ? b->row_count : -1, step);
+        for (int i = 1; i < FAST_STEPS && row >= 0 && (e->modifiers & SAPP_MODIFIER_SHIFT); i++) {
+            int next = next_replay(b, row, step);
+            if (next < 0) break;
+            row = next;
+        }
         select_row(b, row);
         break;
     }
@@ -174,9 +241,10 @@ static int key_event(Browser *b, const sapp_event *e)
         break;
     }
     case SAPP_KEYCODE_TAB:
-        b->filter = (b->filter + ((e->modifiers & SAPP_MODIFIER_SHIFT) ? FILTER_COUNT - 1 : 1)) % FILTER_COUNT;
-        browser_refresh(b);
+        set_sort(b, (e->modifiers & SAPP_MODIFIER_SHIFT) ? b->sort : (b->sort + 1) % SORT_COUNT);
         break;
+    case SAPP_KEYCODE_LEFT: set_sort(b, (b->sort + SORT_COUNT - 1) % SORT_COUNT); break;
+    case SAPP_KEYCODE_RIGHT: set_sort(b, (b->sort + 1) % SORT_COUNT); break;
     case SAPP_KEYCODE_BACKSPACE:
         if (n == 0) return BROWSER_NONE;
         b->search[n - 1] = '\0';
@@ -211,7 +279,9 @@ int browser_event(Browser *b, const sapp_event *e)
         return BROWSER_NONE;
     }
     if (e->type == SAPP_EVENTTYPE_MOUSE_SCROLL) {
-        b->top -= e->scroll_y > 0 ? (int)ceilf(e->scroll_y) : (int)floorf(e->scroll_y);
+        float scroll = e->scroll_y;
+        if (e->modifiers & SAPP_MODIFIER_SHIFT) scroll = (scroll != 0 ? scroll : e->scroll_x) * FAST_STEPS;
+        b->top -= scroll > 0 ? (int)ceilf(scroll) : (int)floorf(scroll);
         b->follow = 0;
         return BROWSER_NONE;
     }
@@ -269,15 +339,10 @@ static const char *base_name(const char *path)
     return name;
 }
 
-static int score_known(const Replay *r)
-{
-    return r->crc_ok && r->stage_score >= 0 && r->stage_score <= 999999999;
-}
-
 static void format_time(char *out, size_t size, const Replay *r)
 {
-    int t = r->timer_end;
-    if (t < 0 || t > r->timer_start) snprintf(out, size, "--");
+    int t = replay_time_left(r);
+    if (!time_known(r)) snprintf(out, size, "--");
     else snprintf(out, size, "%d.%02d", t / 60, (int)(100.0 * ((float)(t % 60) / 60.0)));
 }
 
@@ -312,7 +377,7 @@ static void draw_row(const Browser *b, int row, float x, float y, int cols)
     sdtx_printf("%4d", b->numbers[index]);
     text_color(selected ? DARK : WHITE);
     sdtx_printf(" %-5s", r->label);
-    text_color(selected ? DARK : strcmp(outcome, "GOAL") == 0 ? BLUE : AMBER);
+    text_color(selected ? DARK : r->flags & REPLAY_GOAL ? BLUE : AMBER);
     sdtx_printf(" %-8s", outcome);
     text_color(selected ? DARK : WHITE);
     sdtx_printf(" %5s", time);
@@ -351,7 +416,7 @@ static void draw_detail(const Browser *b, float x, float y)
         sdtx_printf("%-11s", keys[i]);
         text_color(WHITE);
         switch (i) {
-        case 0: text_color(strcmp(text, "GOAL") == 0 ? BLUE : AMBER); sdtx_puts(text); break;
+        case 0: text_color(r->flags & REPLAY_GOAL ? BLUE : AMBER); sdtx_puts(text); break;
         case 1: sdtx_puts(time); break;
         case 2: sdtx_printf("%d", r->frame_count); break;
         case 3: upper(text, sizeof text, replay_character(r)); sdtx_puts(text); break;
@@ -387,6 +452,7 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
         if (b->selected >= b->top + b->visible) b->top = b->selected - b->visible + 1;
         b->follow = 0;
     }
+    if (b->dirty && b->sort >= SORT_JITTER) arrange(b);
     if (b->top > b->row_count - b->visible) b->top = b->row_count - b->visible;
     if (b->top < 0) b->top = 0;
 
@@ -443,16 +509,31 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
     sdtx_puts(b->search);
     x = 1;
     for (int f = 0; f < FILTER_COUNT; f++) {
+        int length = snprintf(NULL, 0, "%s %d", filter_names[f], counts[f]);
+        if (ui_clicked(ui, (x - 0.5f) * cell, line_top(3, cell), ((float)length + 1) * cell, row_height) && f != b->filter) {
+            b->filter = f;
+            browser_refresh(b);
+        }
         text_color(f == b->filter ? DARK : WHITE);
         at(x, 3);
         sdtx_printf("%s %d", filter_names[f], counts[f]);
-        x += (float)snprintf(NULL, 0, "%s %d", filter_names[f], counts[f]) + 2;
+        x += (float)length + 2;
     }
     if (b->row_count) {
-        snprintf(text, sizeof text, "%4s %-5s %-8s %5s %6s %4s %s", "#", "LABEL", "OUTCOME", "LEFT", "SCORE", "JIT", "SYNC");
-        text_color(DIM);
-        at(1, (float)(list_line - 1));
-        sdtx_printf("%.*s", list_cols - 3, text);
+        float column = 1;
+        for (int c = 0; c < SORT_COUNT; c++) {
+            int width = sort_widths[c];
+            if (column + (float)width > (float)(list_cols - 2)) break;
+            if (ui_clicked(ui, (column - 0.5f) * cell, line_top((float)(list_line - 1), cell), ((float)width + 1) * cell,
+                           row_height)) {
+                set_sort(b, c);
+            }
+            text_color(c == b->sort ? AMBER : DIM);
+            at(column, (float)(list_line - 1));
+            if (c == SORT_NUMBER || c == SORT_LEFT || c == SORT_SCORE || c == SORT_JITTER) sdtx_printf("%*s", width, sort_names[c]);
+            else sdtx_printf("%-*s", width, sort_names[c]);
+            column += (float)width + 1;
+        }
     }
     if (!b->library->replays.count) {
         text_color(WHITE);
@@ -512,7 +593,7 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
     }
     text_color(DIM);
     at(1, (float)(lines - 1));
-    sdtx_printf("%.*s", cols - 2, "ENTER PLAY  TAB FILTER  PGUP/PGDN COURSE  ESC QUIT");
+    sdtx_printf("%.*s", cols - 2, "ENTER PLAY  TAB SORT  PGUP/PGDN COURSE  ESC QUIT");
     return action;
 }
 

@@ -11,10 +11,13 @@
 #define REPLAY_GOAL 0x0001
 #define REPLAY_FALLOUT 0x0002
 #define REPLAY_TIMEOVER 0x0004
+#define REPLAY_BONUS 0x0008
 #define REPLAY_EXTRA 0x0020
 #define REPLAY_MASTER 0x0040
 #define REPLAY_MASTER_EXTRA 0x0800
 #define REPLAY_STORY 0x1000
+
+#define REPLAY_BALL_BONUS_CLEAR 0x2000
 
 typedef struct {
     int16_t dpos[3];
@@ -56,6 +59,7 @@ int replay_game(const CardFile *file);
 const char *replay_parse(const CardFile *file, Replay *replay);
 void replay_free(Replay *replay);
 const char *replay_outcome(const Replay *replay);
+int replay_time_left(const Replay *replay);
 const char *replay_course(const Replay *replay);
 const char *replay_character(const Replay *replay);
 int replay_compare(const Replay *a, const Replay *b);

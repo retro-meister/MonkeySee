@@ -28,6 +28,9 @@ typedef struct {
     int selected;
     int top;
     int filter;
+    int sort;
+    int descending;
+    int dirty;
     char search[16];
     int visible;
     int follow;
