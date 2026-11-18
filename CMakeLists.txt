@@ -19,6 +19,7 @@ add_library(monkeysee_core STATIC
     src/sim_objects.c
     src/sim_camera.c
     src/recover.c
+    src/jitter.c
     src/input.c
     src/motion.c
     src/sim_ape.c

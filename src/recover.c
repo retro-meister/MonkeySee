@@ -1,4 +1,3 @@
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,12 +12,6 @@
 #define POSITION_STEP 0.00006103702f
 #define TELEPORT_HELD_FRAMES 4
 #define TELEPORT_MIN_JUMP 20
-#define JITTER_HELD_FRAMES 3
-#define JITTER_MIN_JUMP 8
-#define JITTER_FULL_JUMP 30
-#define JITTER_RIM 54
-#define JITTER_CENTRE 2
-#define JITTER_MIN_FRAMES 300
 
 static int16_t encode_delta(float pos, float recon, float scale)
 {
@@ -286,48 +279,4 @@ int input_teleport(const RecoveredFrame *inputs, int count, int frame, int axis)
         if (value != (i < frame ? before : after)) return 0;
     }
     return 1;
-}
-
-static int jitter_input(const RecoveredFrame *input)
-{
-    return input->input_applied && input->candidates == 1;
-}
-
-static int jitter_axis(const RecoveredFrame *input, int axis)
-{
-    return axis ? input->stick.y : input->stick.x;
-}
-
-static int jitter_zone(int value)
-{
-    value = abs(value);
-    return value >= JITTER_RIM ? 2 : value <= JITTER_CENTRE ? 0 : 1;
-}
-
-static int jitter_held(const RecoveredFrame *inputs, int count, int frame, int axis, int step)
-{
-    int value = jitter_axis(&inputs[frame], axis), held = 0;
-    for (int i = frame; i >= 0 && i < count && jitter_input(&inputs[i]) && jitter_axis(&inputs[i], axis) == value; i += step)
-        held++;
-    return held;
-}
-
-float input_jitter(const RecoveredFrame *inputs, int count)
-{
-    static const float weight[3][3] = {{0, 0.6f, 0.05f}, {0.6f, 1, 0.8f}, {0.05f, 0.8f, 0.8f}};
-    int frames = 0;
-    float total = 0;
-    for (int i = 0; i < count; i++) frames += jitter_input(&inputs[i]);
-    for (int i = 1; i < count; i++) {
-        for (int axis = 0; axis < 2; axis++) {
-            int before = jitter_axis(&inputs[i - 1], axis), after = jitter_axis(&inputs[i], axis);
-            int jump = abs(after - before);
-            if (jump < JITTER_MIN_JUMP) continue;
-            if (jitter_held(inputs, count, i - 1, axis, -1) < JITTER_HELD_FRAMES) continue;
-            if (jitter_held(inputs, count, i, axis, 1) < JITTER_HELD_FRAMES) continue;
-            total += weight[jitter_zone(before)][jitter_zone(after)] * fminf((float)jump / JITTER_FULL_JUMP, 1);
-        }
-    }
-    float rate = total * 60 / (float)(frames > JITTER_MIN_FRAMES ? frames : JITTER_MIN_FRAMES);
-    return 1 - expf(-2 * rate);
 }

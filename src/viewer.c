@@ -5,6 +5,7 @@
 #include "sokol_app.h"
 #include "sokol_log.h"
 #include "browser.h"
+#include "jitter.h"
 #include "native.h"
 #include "render.h"
 #include "settings.h"
