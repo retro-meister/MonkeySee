@@ -7,6 +7,7 @@
 #define STICK_STEPS (2 * STICK_MAX + 1)
 #define STICK_PAIRS (STICK_STEPS * STICK_STEPS)
 #define STICK_MAX_TILT 4187
+#define STICK_TRAVEL_MAX 99
 
 typedef struct {
     int8_t x;
@@ -24,6 +25,12 @@ typedef struct {
     Vec down;
 } World;
 
+extern const int8_t stick_square_gate[8][2];
+extern const int8_t stick_octagon_gate[8][2];
+
+int stick_response(int travel);
+int stick_travel(int value);
+int stick_gate_map(const int8_t from[8][2], const int8_t to[8][2], float x, float y, float *out_x, float *out_y);
 void world_reset(World *world);
 void world_set_tilt(World *world, Tilt tilt);
 void world_step(int game, World *world, int16_t camera_yaw, StickInput stick, int input_applied);

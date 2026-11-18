@@ -420,6 +420,7 @@ static void playback_event(Viewer *v, const sapp_event *event)
     case SAPP_KEYCODE_R:
     case SAPP_KEYCODE_HOME: target = 1; break;
     case SAPP_KEYCODE_END: target = p->verified; v->paused = 1; break;
+    case SAPP_KEYCODE_G: v->panel.square = !v->panel.square; break;
     case SAPP_KEYCODE_COMMA: if (v->speed > 0) v->speed--; break;
     case SAPP_KEYCODE_PERIOD: if (v->speed < 4) v->speed++; break;
     case SAPP_KEYCODE_V:

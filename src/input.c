@@ -1,6 +1,58 @@
+#include <float.h>
+#include <math.h>
+
 #include "input.h"
 
 #define STICK_WINDOW 3
+
+static const int8_t response[STICK_TRAVEL_MAX + 1] = {
+    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  1,  1,  1,  1,  1,  1,  2,  2,  2,  2,  3,  3,
+    3,  4,  4,  4,  5,  5,  5,  6,  6,  7,  7,  7,  8,  8,  9,  9,  10, 10, 11, 11, 12, 12, 13, 14, 14,
+    15, 15, 16, 17, 17, 18, 19, 19, 20, 21, 22, 22, 23, 24, 25, 25, 26, 27, 28, 29, 29, 30, 31, 32, 33,
+    34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 56, 57, 58, 60,
+};
+
+const int8_t stick_square_gate[8][2] = {
+    {105, 0}, {105, 105}, {0, 105}, {-105, 105}, {-105, 0}, {-105, -105}, {0, -105}, {105, -105},
+};
+
+const int8_t stick_octagon_gate[8][2] = {
+    {84, 0}, {59, 59}, {0, 84}, {-59, 59}, {-84, 0}, {-59, -59}, {0, -84}, {59, -59},
+};
+
+int stick_response(int travel)
+{
+    int n = travel < 0 ? -travel : travel;
+    if (n > STICK_TRAVEL_MAX) n = STICK_TRAVEL_MAX;
+    return travel < 0 ? -response[n] : response[n];
+}
+
+int stick_travel(int value)
+{
+    int target = value < 0 ? -value : value, n = 0;
+    if (target == 0) return 0;
+    while (n < STICK_TRAVEL_MAX && response[n] < target) n++;
+    return value < 0 ? -n : n;
+}
+
+int stick_gate_map(const int8_t from[8][2], const int8_t to[8][2], float x, float y, float *out_x, float *out_y)
+{
+    for (int i = 0; i < 8; i++) {
+        int j = (i + 1) % 8;
+        float ax = from[i][0], ay = from[i][1];
+        float bx = from[j][0], by = from[j][1];
+        float det = ax * by - bx * ay;
+        if (fabsf(det) < FLT_EPSILON) continue;
+        det = 1.0f / det;
+        float u = (by * x - bx * y) * det;
+        float v = (-ay * x + ax * y) * det;
+        if (u < 0.0f || v < 0.0f) continue;
+        *out_x = u * to[i][0] + v * to[j][0];
+        *out_y = u * to[i][1] + v * to[j][1];
+        return 1;
+    }
+    return 0;
+}
 
 static int clamp_axis(int axis)
 {

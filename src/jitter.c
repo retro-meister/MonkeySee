@@ -12,13 +12,13 @@
 #define JITTER_STEEPNESS 2
 #define FRAMES_PER_SECOND 60
 
-enum { ZONE_CENTRE, ZONE_MIDDLE, ZONE_RIM, ZONE_COUNT };
+#define WEIGHT_MIDDLE_MIDDLE 1.0f
+#define WEIGHT_MIDDLE_RIM 0.8f
+#define WEIGHT_RIM_RIM 0.8f
+#define WEIGHT_CENTRE_MIDDLE 0.6f
+#define WEIGHT_CENTRE_RIM 0.05f
 
-static const float zone_weight[ZONE_COUNT][ZONE_COUNT] = {
-    [ZONE_CENTRE] = {[ZONE_CENTRE] = 0, [ZONE_MIDDLE] = 0.6f, [ZONE_RIM] = 0.05f},
-    [ZONE_MIDDLE] = {[ZONE_CENTRE] = 0.6f, [ZONE_MIDDLE] = 1, [ZONE_RIM] = 0.8f},
-    [ZONE_RIM] = {[ZONE_CENTRE] = 0.05f, [ZONE_MIDDLE] = 0.8f, [ZONE_RIM] = 0.8f},
-};
+enum { ZONE_CENTRE, ZONE_MIDDLE, ZONE_RIM };
 
 static int usable(const RecoveredFrame *input)
 {
@@ -36,6 +36,17 @@ static int zone(int value)
     if (value >= JITTER_RIM) return ZONE_RIM;
     if (value <= JITTER_CENTRE) return ZONE_CENTRE;
     return ZONE_MIDDLE;
+}
+
+static float weight(int from, int to)
+{
+    int low = from < to ? from : to, high = from < to ? to : from;
+    if (low == ZONE_MIDDLE && high == ZONE_MIDDLE) return WEIGHT_MIDDLE_MIDDLE;
+    if (low == ZONE_MIDDLE && high == ZONE_RIM) return WEIGHT_MIDDLE_RIM;
+    if (low == ZONE_RIM) return WEIGHT_RIM_RIM;
+    if (high == ZONE_MIDDLE) return WEIGHT_CENTRE_MIDDLE;
+    if (high == ZONE_RIM) return WEIGHT_CENTRE_RIM;
+    return 0;
 }
 
 static int held_frames(const RecoveredFrame *inputs, int count, int frame, int axis, int step)
@@ -58,7 +69,7 @@ float input_jitter(const RecoveredFrame *inputs, int count)
             if (jump < JITTER_MIN_JUMP) continue;
             if (held_frames(inputs, count, i - 1, axis, -1) < JITTER_HELD_FRAMES) continue;
             if (held_frames(inputs, count, i, axis, 1) < JITTER_HELD_FRAMES) continue;
-            total += zone_weight[zone(before)][zone(after)] * fminf((float)jump / JITTER_FULL_JUMP, 1);
+            total += weight(zone(before), zone(after)) * fminf((float)jump / JITTER_FULL_JUMP, 1);
         }
     }
     float rate = total * FRAMES_PER_SECOND / (float)(frames > JITTER_MIN_FRAMES ? frames : JITTER_MIN_FRAMES);

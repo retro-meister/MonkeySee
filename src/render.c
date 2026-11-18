@@ -319,8 +319,8 @@ static void viewer_panel(Renderer *r, const Playback *p, const Panel *panel, flo
         panel_text(&at, 24, 1230, 22, text, 0.92f, 0.92f, 0.92f);
     }
     r->button[0] = 24 * s; r->button[1] = 1258 * s; r->button[2] = (at.width - 48) * s; r->button[3] = 44 * s;
-    float legend_size = fminf(22.0f, (at.width - 48) / 25.0f);
-    const char *legend[] = {"ESC LIST / V VIDEO", "SPACE PAUSE / ARROWS STEP",
+    float legend_size = fminf(22.0f, (at.width - 48) / 27.0f);
+    const char *legend[] = {"ESC LIST / V VIDEO / G GATE", "SPACE PAUSE / ARROWS STEP",
                             "R RESTART / , . SPEED", "F5 SAVE / F9 LOAD"};
     for (int i = 0; i < 4; i++) panel_text(&at, 24, 1316 + 30.0f * (float)i, legend_size, legend[i], 0.65f, 0.7f, 0.76f);
     if (saved_frame >= 0) {

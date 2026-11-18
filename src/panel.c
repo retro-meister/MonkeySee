@@ -110,6 +110,20 @@ static void bold(const PanelPlace *at, float x, float y, float size, const char 
     text(at, x + shift / at->scale, y, size, s, c);
 }
 
+static void stick_point(const Panel *p, StickInput s, float *x, float *y)
+{
+    *x = (float)s.x;
+    *y = (float)s.y;
+    if (p->square) return;
+    if (!stick_gate_map(stick_square_gate, stick_octagon_gate, (float)stick_travel(s.x), (float)stick_travel(s.y), x, y)) {
+        *x = 0;
+        *y = 0;
+        return;
+    }
+    *x *= (float)STICK_MAX / stick_octagon_gate[0][0];
+    *y *= (float)STICK_MAX / stick_octagon_gate[0][0];
+}
+
 static StickInput stick_at(const Panel *p, int i)
 {
     return p->inputs[i].input_applied ? p->inputs[i].stick : (StickInput){0, 0};
@@ -134,10 +148,12 @@ void panel_draw(const Panel *p, sgl_pipeline pipeline, const PanelPlace *at, int
     sgl_matrix_mode_modelview(); sgl_load_identity();
     rect(at, 0, 0, width, height, BACKGROUND);
     float r = STICK_MAX * gs;
-    line(at, gx - r, gy - r, gx + r, gy - r, 2, GATE);
-    line(at, gx + r, gy - r, gx + r, gy + r, 2, GATE);
-    line(at, gx + r, gy + r, gx - r, gy + r, 2, GATE);
-    line(at, gx - r, gy + r, gx - r, gy - r, 2, GATE);
+    for (int i = 0; i < 8; i++) {
+        const int8_t(*gate)[2] = p->square ? stick_square_gate : stick_octagon_gate;
+        float unit = r / gate[0][0];
+        const int8_t *a = gate[i], *b = gate[(i + 1) % 8];
+        line(at, gx + a[0] * unit, gy - a[1] * unit, gx + b[0] * unit, gy - b[1] * unit, 2, GATE);
+    }
     line(at, gx - r, gy, gx + r, gy, 1, GRID);
     line(at, gx, gy - r, gx, gy + r, 1, GRID);
     rect(at, g0, gt, g1, gb, SHADE);
@@ -153,13 +169,17 @@ void panel_draw(const Panel *p, sgl_pipeline pipeline, const PanelPlace *at, int
     for (int k = TRAIL_FRAMES; k >= 1; k--) {
         int a = frame - k, b = a + 1;
         if (a < 0) continue;
-        StickInput sa = stick_at(p, a), sb = stick_at(p, b);
+        float ax, ay, bx, by;
+        stick_point(p, stick_at(p, a), &ax, &ay);
+        stick_point(p, stick_at(p, b), &bx, &by);
         Color c = teleport(p, b) ? JUMP : STICK;
         c.a = 220.0f / 255.0f * (float)(TRAIL_FRAMES + 1 - k) / (TRAIL_FRAMES + 1);
-        line(at, gx + sa.x * gs, gy - sa.y * gs, gx + sb.x * gs, gy - sb.y * gs, 2, c);
+        line(at, gx + ax * gs, gy - ay * gs, gx + bx * gs, gy - by * gs, 2, c);
     }
     StickInput now = stick_at(p, frame);
-    disc(at, gx + now.x * gs, gy - now.y * gs, 9, jump ? JUMP : STICK);
+    float nx, ny;
+    stick_point(p, now, &nx, &ny);
+    disc(at, gx + nx * gs, gy - ny * gs, 9, jump ? JUMP : STICK);
     float mid = (gt + gb) / 2.0f, step = (g1 - g0) / (HISTORY_FRAMES - 1), unit = (gb - gt) / 2.0f / STICK_MAX;
     for (int k = HISTORY_FRAMES - 1; k >= 1; k--) {
         int a = frame - k, b = a + 1;

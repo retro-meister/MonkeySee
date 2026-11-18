@@ -4,8 +4,6 @@
 #endif
 
 #include <errno.h>
-#include <float.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -143,17 +141,6 @@
 #define QUOTED_SIZE (2 * PATH_SIZE)
 #define LOG_TAIL 600
 
-static const int8_t stick_response[100] = {
-    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  1,  1,  1,  1,  1,  1,  2,  2,  2,  2,  3,  3,
-    3,  4,  4,  4,  5,  5,  5,  6,  6,  7,  7,  7,  8,  8,  9,  9,  10, 10, 11, 11, 12, 12, 13, 14, 14,
-    15, 15, 16, 17, 17, 18, 19, 19, 20, 21, 22, 22, 23, 24, 25, 25, 26, 27, 28, 29, 29, 30, 31, 32, 33,
-    34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 56, 57, 58, 60,
-};
-
-static const int8_t stick_octagon[8][2] = {
-    {105, 0}, {105, 105}, {0, 105}, {-105, 105}, {-105, 0}, {-105, -105}, {0, -105}, {105, -105},
-};
-
 static const int8_t square_calibration[8][2] = {
     {127, 0}, {127, 127}, {0, 127}, {-127, 127}, {-127, 0}, {-127, -127}, {0, -127}, {127, -127},
 };
@@ -251,31 +238,12 @@ static const char *log_failure(const char *what, const char *log_path)
     return error_text;
 }
 
-static int stick_response_at(int r)
-{
-    int n = r < 0 ? -r : r;
-    if (n > 99) n = 99;
-    return r < 0 ? -stick_response[n] : stick_response[n];
-}
-
 static void calibrate(int *x, int *y)
 {
-    for (int i = 0; i < 8; i++) {
-        int j = (i + 1) % 8;
-        float ax = square_calibration[i][0], ay = square_calibration[i][1];
-        float bx = square_calibration[j][0], by = square_calibration[j][1];
-        float det = ax * by - bx * ay;
-        if (fabsf(det) < FLT_EPSILON) continue;
-        det = 1.0f / det;
-        float u = (by * (float)*x - bx * (float)*y) * det;
-        float v = (-ay * (float)*x + ax * (float)*y) * det;
-        if (u < 0.0f || v < 0.0f) continue;
-        int rx = (int)(u * stick_octagon[i][0] + v * stick_octagon[j][0]);
-        int ry = (int)(u * stick_octagon[i][1] + v * stick_octagon[j][1]);
-        *x = stick_response_at(rx);
-        *y = stick_response_at(ry);
-        return;
-    }
+    float rx, ry;
+    if (!stick_gate_map(square_calibration, stick_square_gate, (float)*x, (float)*y, &rx, &ry)) return;
+    *x = stick_response((int)rx);
+    *y = stick_response((int)ry);
 }
 
 static void raw_stick_map(RawStickMap *map)

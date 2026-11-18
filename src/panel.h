@@ -14,6 +14,7 @@ typedef struct {
     const RecoveredFrame *inputs;
     int count;
     int *jumps;
+    int square;
 } Panel;
 
 typedef struct {
