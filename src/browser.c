@@ -15,7 +15,7 @@ enum { FILTER_ALL, FILTER_SMB1, FILTER_SMB2, FILTER_COUNT };
 enum { SORT_NUMBER, SORT_LABEL, SORT_OUTCOME, SORT_LEFT, SORT_SCORE, SORT_JITTER, SORT_SYNC, SORT_COUNT };
 
 static const char *sort_names[] = {"#", "LABEL", "OUTCOME", "LEFT", "SCORE", "JIT", "SYNC"};
-static const int sort_widths[] = {4, 5, 8, 5, 6, 4, 6};
+static const int sort_widths[] = {4, 6, 8, 5, 6, 4, 6};
 
 static const char *filter_names[] = {"ALL", "SMB1", "SMB2"};
 
@@ -376,7 +376,7 @@ static void draw_row(const Browser *b, int row, float x, float y, int cols)
     at(x, y);
     sdtx_printf("%4d", b->numbers[index]);
     text_color(selected ? DARK : WHITE);
-    sdtx_printf(" %-5s", r->label);
+    sdtx_printf(" %-6s", r->label);
     text_color(selected ? DARK : r->flags & REPLAY_GOAL ? BLUE : AMBER);
     sdtx_printf(" %-8s", outcome);
     text_color(selected ? DARK : WHITE);
@@ -442,7 +442,7 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
     float dpi = sapp_dpi_scale(), w = sapp_widthf() / dpi, h = sapp_heightf() / dpi;
     float font = fmaxf(1.0f, floorf(fminf(h / 360.0f, w / 680.0f) * dpi) / dpi), cell = 8 * font;
     int cols = (int)(w / cell), lines = (int)(h / cell);
-    int wide = cols >= 76, list_cols = wide ? 47 : cols, list_line = 5;
+    int wide = cols >= 76, list_cols = wide ? 48 : cols, list_line = 5;
     lines = (int)((float)lines / ROW_SPACING - 0.5f);
     float list_y = line_top((float)list_line, cell), list_width = (float)list_cols * cell, row_height = cell * ROW_SPACING;
     b->visible = lines - list_line - 3;
@@ -462,6 +462,9 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
     sgl_matrix_mode_projection(); sgl_load_identity(); sgl_ortho(0, w, h, 0, -1, 1);
     sgl_matrix_mode_modelview(); sgl_load_identity();
     rect(0, 0, list_width, h, 12.0f / 255, 14.0f / 255, 20.0f / 255);
+    float footer = line_top((float)(lines - 2), cell);
+    rect(0, footer, w, h - footer, 7.0f / 255, 8.0f / 255, 12.0f / 255);
+    rect(0, footer, w, font, 0.3f, 0.35f, 0.45f);
     if (b->selected >= b->top && b->selected < b->top + b->visible)
         rect(0, list_y + (float)(b->selected - b->top) * row_height, list_width, row_height, 1, 0.75f, 0.27f);
     if (b->row_count > b->visible) {
