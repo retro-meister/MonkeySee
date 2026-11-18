@@ -248,9 +248,16 @@ static const char *base_name(const char *path)
     return name;
 }
 
-static void format_time(char *out, size_t size, int frames)
+static int score_known(const Replay *r)
 {
-    snprintf(out, size, "%d:%05.2f", frames / 3600, (double)(frames % 3600) / 60.0);
+    return r->crc_ok && r->stage_score >= 0 && r->stage_score <= 999999999;
+}
+
+static void format_time(char *out, size_t size, const Replay *r)
+{
+    int t = r->timer_end;
+    if (t < 0 || t > r->timer_start) snprintf(out, size, "--");
+    else snprintf(out, size, "%d.%02d", t / 60, (int)(100.0 * ((float)(t % 60) / 60.0)));
 }
 
 static void group_title(const Browser *b, int row, char *out, size_t size)
@@ -278,20 +285,22 @@ static void draw_row(const Browser *b, int row, float x, float y, int cols)
     int selected = row == b->selected;
     char outcome[16], time[16];
     upper(outcome, sizeof outcome, replay_outcome(r));
-    format_time(time, sizeof time, r->frame_count);
+    format_time(time, sizeof time, r);
     text_color(selected ? DARK : DIM);
     at(x, y);
     sdtx_printf("%4d", b->numbers[index]);
     text_color(selected ? DARK : WHITE);
-    sdtx_printf("  %-6s", r->label);
+    sdtx_printf(" %-5s", r->label);
     text_color(selected ? DARK : strcmp(outcome, "GOAL") == 0 ? BLUE : AMBER);
     sdtx_printf(" %-8s", outcome);
     text_color(selected ? DARK : WHITE);
-    sdtx_printf(" %8s", time);
+    sdtx_printf(" %5s", time);
+    if (score_known(r)) sdtx_printf(" %6d", r->stage_score);
+    else sdtx_printf(" %6s", "--");
     int verified = b->verified[index];
     if (verified < 0) return;
     text_color(selected ? DARK : verified == r->frame_count ? BLUE : RED);
-    sdtx_puts(verified == r->frame_count ? "  OK" : "  DESYNC");
+    sdtx_puts(verified == r->frame_count ? " OK" : " DESYNC");
 }
 
 static void draw_detail(const Browser *b, float x, float y)
@@ -306,8 +315,8 @@ static void draw_detail(const Browser *b, float x, float y)
     if (strcmp(replay_course(r), "STORY") == 0) sdtx_printf("SMB%d  STORY W%d", r->game, r->difficulty + 1);
     else sdtx_printf("SMB%d  %s", r->game, replay_course(r));
     upper(text, sizeof text, replay_outcome(r));
-    format_time(time, sizeof time, r->frame_count);
-    const char *keys[] = {"OUTCOME", "TIME", "FRAMES", "CHARACTER", "SCORE", "CHECKSUM"};
+    format_time(time, sizeof time, r);
+    const char *keys[] = {"OUTCOME", "TIME LEFT", "FRAMES", "CHARACTER", "SCORE", "CHECKSUM"};
     for (int i = 0; i < 6; i++) {
         text_color(DIM);
         at(x, y + 3 + i);
@@ -319,7 +328,7 @@ static void draw_detail(const Browser *b, float x, float y)
         case 2: sdtx_printf("%d", r->frame_count); break;
         case 3: upper(text, sizeof text, replay_character(r)); sdtx_puts(text); break;
         case 4:
-            if (r->crc_ok && r->stage_score >= 0 && r->stage_score <= 999999999) sdtx_printf("%d", r->stage_score);
+            if (score_known(r)) sdtx_printf("%d", r->stage_score);
             else sdtx_puts("--");
             break;
         case 5: text_color(r->crc_ok ? WHITE : RED); sdtx_puts(r->crc_ok ? "OK" : "BAD"); break;
