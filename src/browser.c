@@ -247,6 +247,13 @@ static void text_color(int kind)
 
 enum { WHITE, AMBER, BLUE, RED, DIM, DARK };
 
+static void format_jitter(char *out, size_t size, float jitter)
+{
+    snprintf(out, size, "%.2f", jitter);
+    if (strcmp(out, "0.00") == 0 || out[0] == '1') out[3] = 0;
+    else memmove(out, out + 1, strlen(out));
+}
+
 static void jitter_color(float jitter)
 {
     float t = fminf(fmaxf(jitter, 0), 1);
@@ -316,7 +323,9 @@ static void draw_row(const Browser *b, int row, float x, float y, int cols)
     float jitter = b->jitter[index];
     if (selected) text_color(DARK);
     else jitter_color(jitter);
-    if (verified) sdtx_printf(" %4.2f", jitter);
+    char score[8];
+    format_jitter(score, sizeof score, jitter);
+    if (verified) sdtx_printf(" %4s", score);
     else sdtx_printf(" %4s", "--");
     text_color(selected ? DARK : verified == r->frame_count ? BLUE : RED);
     sdtx_puts(verified == r->frame_count ? " OK" : " DESYNC");
@@ -353,7 +362,8 @@ static void draw_detail(const Browser *b, float x, float y)
         case 5:
             if (b->verified[b->rows[b->selected]] > 0) {
                 jitter_color(b->jitter[b->rows[b->selected]]);
-                sdtx_printf("%.2f", b->jitter[b->rows[b->selected]]);
+                format_jitter(text, sizeof text, b->jitter[b->rows[b->selected]]);
+                sdtx_puts(text);
             } else sdtx_puts("--");
             break;
         case 6: text_color(r->crc_ok ? WHITE : RED); sdtx_puts(r->crc_ok ? "OK" : "BAD"); break;
