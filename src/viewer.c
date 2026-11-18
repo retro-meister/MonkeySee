@@ -99,6 +99,16 @@ static void open_replay(Viewer *v, int index)
     v->notice = NULL;
 }
 
+static void play_from(Viewer *v, int index)
+{
+    close_playback(v);
+    while (index >= 0 && !v->playback) {
+        open_replay(v, index);
+        if (!v->playback) index = browser_next(&v->browser, index);
+    }
+    v->play_all = v->playback != NULL;
+}
+
 static void viewer_init(void *data)
 {
     Viewer *v = data;
@@ -130,6 +140,17 @@ static const char *update_export(Viewer *v)
 #endif
 }
 
+static void added(Viewer *v)
+{
+    settings_save(v->library);
+    const char *err = browser_refresh(&v->browser);
+    if (err) set_status(v, err);
+#ifdef __EMSCRIPTEN__
+    native_release(v->library);
+    if (native_skipped()) set_status(v, "SKIPPED FOLDERS OR UNREADABLE FILES");
+#endif
+}
+
 static void clear_library(Viewer *v, int game)
 {
     if (game) library_clear_disc(v->library, game);
@@ -139,10 +160,8 @@ static void clear_library(Viewer *v, int game)
         v->browser.known_count = 0;
         v->browser.selected = -1;
     }
-    settings_save(v->library);
     set_status(v, NULL);
-    const char *err = browser_refresh(&v->browser);
-    if (err) set_status(v, err);
+    added(v);
 }
 
 #ifdef VIEWER_EXPORT
@@ -233,7 +252,8 @@ static void playback_frame(Viewer *v)
     const char *err = renderer_frame(&v->renderer, p, &v->panel, v->paused, speeds[v->speed], v->error, v->notice,
                                      v->saved.saved ? v->saved.next_frame - 1 : -1);
     if (err) { v->error = err; v->paused = 1; }
-    v->hold = v->play_all && (v->error || p->next_frame == p->verified) ? v->hold + sapp_frame_duration() : 0;
+    if (v->error) v->play_all = 0;
+    v->hold = v->play_all && p->next_frame == p->verified ? v->hold + sapp_frame_duration() : 0;
     if (v->hold >= 0.5) {
         v->advance = browser_next(&v->browser, v->current);
         v->play_all = v->advance >= 0;
@@ -263,22 +283,16 @@ static void viewer_frame(void *data)
     Viewer *v = data;
     if (!v->initialized) return;
     const char *export_label = update_export(v);
-    while (v->advance >= 0) {
+    if (v->advance >= 0) {
         int index = v->advance;
         v->advance = -1;
-        close_playback(v);
-        open_replay(v, index);
-        if (!v->playback) v->advance = browser_next(&v->browser, index);
-        v->play_all = v->playback != NULL;
+        play_from(v, index);
     }
     if (v->pending >= 0 && v->pending_shown) {
         int index = v->pending;
         v->pending = -1;
-        open_replay(v, index);
-        if (!v->playback && v->play_all) {
-            v->pending = browser_next(&v->browser, index);
-            v->play_all = v->pending >= 0;
-        }
+        if (v->play_all) play_from(v, index);
+        else open_replay(v, index);
     }
     v->pending_shown = v->pending >= 0;
     if (v->playback) {
@@ -314,13 +328,6 @@ static void add_path(Viewer *v, const char *path, int kinds)
     if (err) set_status(v, err);
 }
 
-static void added(Viewer *v)
-{
-    settings_save(v->library);
-    const char *err = browser_refresh(&v->browser);
-    if (err) set_status(v, err);
-}
-
 static void drop_files(Viewer *v)
 {
     set_status(v, NULL);
@@ -342,7 +349,6 @@ static void files_chosen(void *data, char (*paths)[LIBRARY_PATH_SIZE], int count
 {
     Viewer *v = data;
     v->dialog = 0;
-    if (count == 0) return;
     set_status(v, NULL);
     for (int i = 0; i < count; i++) add_path(v, paths[i], v->dialog_kinds);
     added(v);
@@ -350,7 +356,9 @@ static void files_chosen(void *data, char (*paths)[LIBRARY_PATH_SIZE], int count
 
 static void open_files(Viewer *v, int kind)
 {
+#ifndef __EMSCRIPTEN__
     if (v->dialog) return;
+#endif
     v->dialog = 1;
     v->dialog_kinds = kind == NATIVE_DISCS ? LIBRARY_DISCS : LIBRARY_CARDS;
     if (native_open(kind, files_chosen, v) == NATIVE_UNSUPPORTED) {

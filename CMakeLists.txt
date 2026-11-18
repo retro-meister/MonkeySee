@@ -81,7 +81,7 @@ if(MONKEYSEE_VIEWER)
         target_compile_definitions(monkeysee PRIVATE SOKOL_GLES3)
         target_link_options(monkeysee PRIVATE "-sUSE_WEBGL2=1" "-sALLOW_MEMORY_GROWTH=1" "-sSTACK_SIZE=1048576"
             "-sFORCE_FILESYSTEM=1" "-sEXPORTED_FUNCTIONS=_main,_native_web_files,_free"
-            "-sEXPORTED_RUNTIME_METHODS=FS,stringToNewUTF8" "--shell-file=${CMAKE_CURRENT_SOURCE_DIR}/src/shell.html")
+            "-sEXPORTED_RUNTIME_METHODS=FS,stringToNewUTF8,UTF8ToString" "--shell-file=${CMAKE_CURRENT_SOURCE_DIR}/src/shell.html")
         set_target_properties(monkeysee PROPERTIES SUFFIX ".html")
         add_custom_target(serve COMMAND ${EMSCRIPTEN_ROOT_PATH}/emrun --port 8000 $<TARGET_FILE:monkeysee>
                           DEPENDS monkeysee USES_TERMINAL)

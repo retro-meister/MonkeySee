@@ -12,7 +12,7 @@ fi
 if [ -z "$EMSDK_PYTHON" ] && [ -x /opt/homebrew/bin/python3 ]; then export EMSDK_PYTHON=/opt/homebrew/bin/python3; fi
 "$EMSDK_DIR/emsdk" activate "$EMSDK_VERSION" >/dev/null
 . "$EMSDK_DIR/emsdk_env.sh" >/dev/null 2>&1
-[ -f build-web/CMakeCache.txt ] || emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Release
+emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Release
 cmake --build build-web --target monkeysee
 rm -rf build-web/site
 mkdir build-web/site

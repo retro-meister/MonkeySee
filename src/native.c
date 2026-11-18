@@ -169,20 +169,44 @@ int native_save(const char *name, NativeSaved done, void *data)
 
 static NativeOpened opened, dropped;
 static void *opened_data, *dropped_data;
+static int skipped;
 
 EM_JS(void, web_listen, (void), {
     let next = 0;
+    const stored = new Map();
     Module.monkeyseeFiles = async function(files, dialog) {
         const paths = [];
+        let failed = 0;
         for (const file of files) {
-            const dir = "/files/" + next++;
-            FS.mkdirTree(dir);
-            FS.createDataFile(dir, file.name, new Uint8Array(await file.arrayBuffer()), true, false, true);
-            paths.push(dir + "/" + file.name);
+            const key = file.name + "\n" + file.size + "\n" + file.lastModified;
+            let path = stored.get(key);
+            if (!path) {
+                try {
+                    const data = new Uint8Array(await file.arrayBuffer());
+                    const dir = "/files/" + next++;
+                    FS.mkdirTree(dir);
+                    FS.createDataFile(dir, file.name, data, true, false, true);
+                    path = dir + "/" + file.name;
+                    stored.set(key, path);
+                } catch (e) {
+                    failed++;
+                    continue;
+                }
+            }
+            paths.push(path);
         }
         const text = stringToNewUTF8(paths.join("\n"));
-        _native_web_files(dialog, text);
+        _native_web_files(dialog, failed, text);
         _free(text);
+    };
+    Module.monkeyseeRelease = function(keep) {
+        const used = new Set(keep.split("\n"));
+        for (const [key, path] of stored) {
+            if (used.has(path)) continue;
+            FS.unlink(path);
+            FS.rmdir(path.slice(0, path.lastIndexOf("/")));
+            stored.delete(key);
+        }
     };
     window.addEventListener("dragover", (e) => e.preventDefault());
     window.addEventListener("drop", (e) => {
@@ -194,14 +218,17 @@ EM_JS(void, web_listen, (void), {
 EM_JS(void, web_pick, (int discs), {
     const input = document.createElement("input");
     input.type = "file";
-    input.multiple = !discs;
+    input.multiple = true;
     input.accept = discs ? ".iso,.gcm" : ".gci,.raw";
     input.onchange = () => Module.monkeyseeFiles(Array.from(input.files), 1);
-    input.oncancel = () => Module.monkeyseeFiles([], 1);
     input.click();
 });
 
-EMSCRIPTEN_KEEPALIVE void native_web_files(int dialog, const char *paths)
+EM_JS(void, web_release, (const char *keep), {
+    Module.monkeyseeRelease(UTF8ToString(keep));
+});
+
+EMSCRIPTEN_KEEPALIVE void native_web_files(int dialog, int failed, const char *paths)
 {
     int count = 0;
     while (*paths && count < NATIVE_MAX_FILES) {
@@ -210,10 +237,38 @@ EMSCRIPTEN_KEEPALIVE void native_web_files(int dialog, const char *paths)
         paths += n;
         if (*paths) paths++;
     }
+    skipped += failed;
     NativeOpened done = dialog ? opened : dropped;
     void *data = dialog ? opened_data : dropped_data;
     if (dialog) opened = NULL;
     if (done) done(data, chosen, count);
+}
+
+int native_skipped(void)
+{
+    int count = skipped;
+    skipped = 0;
+    return count;
+}
+
+void native_release(const Library *library)
+{
+    size_t size = 1;
+    for (int game = GAME_SMB1; game <= GAME_SMB2; game++) size += strlen(library->discs.path[game]) + 1;
+    for (int i = 0; i < library->replays.card_count; i++) size += strlen(library->replays.cards[i]) + 1;
+    char *keep = malloc(size);
+    if (!keep) return;
+    keep[0] = '\0';
+    for (int game = GAME_SMB1; game <= GAME_SMB2; game++) {
+        strcat(keep, library->discs.path[game]);
+        strcat(keep, "\n");
+    }
+    for (int i = 0; i < library->replays.card_count; i++) {
+        strcat(keep, library->replays.cards[i]);
+        strcat(keep, "\n");
+    }
+    web_release(keep);
+    free(keep);
 }
 
 void native_on_drop(NativeOpened done, void *data)
