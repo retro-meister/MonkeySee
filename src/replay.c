@@ -3,10 +3,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "bytes.h"
 
 #define SAVE_CRC 0x0
+#define GAMECUBE_EPOCH 946684800
 
 #define HEADER_FLAGS 0x00
 #define HEADER_STAGE_SCORE 0x10
@@ -300,6 +302,33 @@ const char *replay_character(const Replay *r)
 {
     static const char *names[] = {"AiAi", "MeeMee", "Baby", "GonGon"};
     return r->character < sizeof names / sizeof names[0] ? names[r->character] : "?";
+}
+
+int replay_has_save_date(const Replay *r)
+{
+    return r->crc_ok && r->save_time != 0 && r->save_time != UINT32_MAX;
+}
+
+static void format_save_time(const Replay *r, char *out, size_t size, const char *format)
+{
+    if (replay_has_save_date(r)) {
+        int64_t seconds = (int64_t)r->save_time + GAMECUBE_EPOCH;
+        time_t time = (time_t)seconds;
+        // The console clock supplies calendar time without a time zone.
+        const struct tm *date = (int64_t)time == seconds ? gmtime(&time) : NULL;
+        if (date && strftime(out, size, format, date)) return;
+    }
+    strcpy(out, "--");
+}
+
+void replay_format_date(const Replay *r, char out[REPLAY_DATE_SIZE])
+{
+    format_save_time(r, out, REPLAY_DATE_SIZE, "%Y-%m-%d");
+}
+
+void replay_format_datetime(const Replay *r, char out[REPLAY_DATETIME_SIZE])
+{
+    format_save_time(r, out, REPLAY_DATETIME_SIZE, "%Y-%m-%d %H:%M:%S");
 }
 
 static int compare_numbers(long a, long b)

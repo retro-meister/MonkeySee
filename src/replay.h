@@ -7,6 +7,8 @@
 #include "game.h"
 
 #define REPLAY_MAX_FRAMES 3840
+#define REPLAY_DATE_SIZE 11
+#define REPLAY_DATETIME_SIZE 20
 
 #define REPLAY_GOAL 0x0001
 #define REPLAY_FALLOUT 0x0002
@@ -60,6 +62,9 @@ const char *replay_parse(const CardFile *file, Replay *replay);
 void replay_free(Replay *replay);
 const char *replay_outcome(const Replay *replay);
 int replay_time_left(const Replay *replay);
+int replay_has_save_date(const Replay *replay);
+void replay_format_date(const Replay *replay, char out[REPLAY_DATE_SIZE]);
+void replay_format_datetime(const Replay *replay, char out[REPLAY_DATETIME_SIZE]);
 const char *replay_course(const Replay *replay);
 const char *replay_character(const Replay *replay);
 int replay_compare(const Replay *a, const Replay *b);

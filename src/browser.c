@@ -10,12 +10,13 @@
 
 #define ROW_SPACING 1.5f
 #define FAST_STEPS 10
+#define DATE_LIST_COLS 59
 
 enum { FILTER_ALL, FILTER_SMB1, FILTER_SMB2, FILTER_COUNT };
-enum { SORT_NUMBER, SORT_LABEL, SORT_OUTCOME, SORT_LEFT, SORT_SCORE, SORT_JITTER, SORT_SYNC, SORT_COUNT };
+enum { SORT_NUMBER, SORT_LABEL, SORT_OUTCOME, SORT_LEFT, SORT_SCORE, SORT_JITTER, SORT_SYNC, SORT_DATE, SORT_COUNT };
 
-static const char *sort_names[] = {"#", "LABEL", "OUTCOME", "LEFT", "SCORE", "JIT", "SYNC"};
-static const int sort_widths[] = {4, 6, 8, 5, 6, 4, 6};
+static const char *sort_names[] = {"#", "LABEL", "OUTCOME", "LEFT", "SCORE", "JIT", "SYNC", "SAVED"};
+static const int sort_widths[] = {4, 6, 8, 5, 6, 4, 6, REPLAY_DATE_SIZE - 1};
 
 static const char *filter_names[] = {"ALL", "SMB1", "SMB2"};
 
@@ -41,6 +42,12 @@ static int matches(const Browser *b, const Replay *r, int filter)
 {
     if (filter && r->game != filter) return 0;
     if (!b->search[0]) return 1;
+    size_t len = strlen(b->search);
+    if (len >= 4 && strspn(b->search, "0123456789") >= 4) {
+        char date[REPLAY_DATE_SIZE];
+        replay_format_date(r, date);
+        return strncmp(date, b->search, len) == 0;
+    }
     char text[64], found[64];
     snprintf(text, sizeof text, "SMB%d %s %s %s", r->game, r->label, replay_course(r), replay_outcome(r));
     upper(found, sizeof found, text);
@@ -79,6 +86,7 @@ static int sort_known(const Browser *b, int index)
     case SORT_SCORE: return score_known(r);
     case SORT_JITTER: return b->verified[index] > 0;
     case SORT_SYNC: return b->verified[index] >= 0;
+    case SORT_DATE: return replay_has_save_date(r);
     default: return 1;
     }
 }
@@ -97,6 +105,7 @@ static int sort_compare(const Browser *b, int x, int y)
     case SORT_SYNC:
         result = (b->verified[x] == r->frame_count) - (b->verified[y] == s->frame_count);
         break;
+    case SORT_DATE: result = (r->save_time > s->save_time) - (r->save_time < s->save_time); break;
     }
     if (b->descending) result = -result;
     return result ? result : b->numbers[x] - b->numbers[y];
@@ -196,7 +205,8 @@ int browser_next(Browser *b, int replay)
 
 static void set_sort(Browser *b, int sort)
 {
-    b->descending = sort == b->sort ? !b->descending : sort == SORT_LEFT || sort == SORT_SCORE || sort == SORT_JITTER;
+    b->descending = sort == b->sort ? !b->descending
+                                   : sort == SORT_LEFT || sort == SORT_SCORE || sort == SORT_JITTER || sort == SORT_DATE;
     b->sort = sort;
     arrange(b);
     b->selected = next_replay(b, -1, 1);
@@ -356,7 +366,7 @@ static void group_title(const Browser *b, int row, char *out, size_t size)
     else snprintf(out, size, "SMB%d %s  %d", r->game, replay_course(r), count);
 }
 
-static void draw_row(const Browser *b, int row, float x, float y, int cols)
+static void draw_row(const Browser *b, int row, float x, float y, int list_cols)
 {
     int index = b->rows[row];
     if (index < 0) {
@@ -364,7 +374,7 @@ static void draw_row(const Browser *b, int row, float x, float y, int cols)
         group_title(b, row, title, sizeof title);
         text_color(AMBER);
         at(x, y);
-        sdtx_printf("%.*s", cols, title);
+        sdtx_printf("%.*s", list_cols - 3, title);
         return;
     }
     const Replay *r = replay_at(b, index);
@@ -384,19 +394,25 @@ static void draw_row(const Browser *b, int row, float x, float y, int cols)
     if (score_known(r)) sdtx_printf(" %6d", r->stage_score);
     else sdtx_printf(" %6s", "--");
     int verified = b->verified[index];
-    if (verified < 0) return;
-    float jitter = b->jitter[index];
-    if (selected) text_color(DARK);
-    else jitter_color(jitter);
-    char score[8];
-    format_jitter(score, sizeof score, jitter);
-    if (verified) sdtx_printf(" %4s", score);
-    else sdtx_printf(" %4s", "--");
-    text_color(selected ? DARK : verified == r->frame_count ? BLUE : RED);
-    sdtx_puts(verified == r->frame_count ? " OK" : " DESYNC");
+    if (verified >= 0) {
+        if (selected) text_color(DARK);
+        else jitter_color(b->jitter[index]);
+        char score[8];
+        format_jitter(score, sizeof score, b->jitter[index]);
+        sdtx_printf(" %4s", verified ? score : "--");
+        text_color(selected ? DARK : verified == r->frame_count ? BLUE : RED);
+        sdtx_puts(verified == r->frame_count ? " OK" : " DESYNC");
+    }
+    if (list_cols >= DATE_LIST_COLS) {
+        char date[REPLAY_DATE_SIZE];
+        replay_format_date(r, date);
+        text_color(selected ? DARK : WHITE);
+        at(x + DATE_LIST_COLS - REPLAY_DATE_SIZE - 2, y);
+        sdtx_puts(date);
+    }
 }
 
-static void draw_detail(const Browser *b, float x, float y)
+static void draw_detail(const Browser *b, float x, float y, int panel_cols)
 {
     const Replay *r = replay_at(b, b->rows[b->selected]);
     char text[64], time[16];
@@ -409,11 +425,12 @@ static void draw_detail(const Browser *b, float x, float y)
     else sdtx_printf("SMB%d  %s", r->game, replay_course(r));
     upper(text, sizeof text, replay_outcome(r));
     format_time(time, sizeof time, r);
-    const char *keys[] = {"OUTCOME", "TIME LEFT", "FRAMES", "CHARACTER", "SCORE", "JITTER", "CHECKSUM"};
-    for (int i = 0; i < 7; i++) {
+    const int key_cols = 11;
+    const char *keys[] = {"OUTCOME", "TIME LEFT", "FRAMES", "CHARACTER", "SCORE", "JITTER", "CHECKSUM", "SAVED"};
+    for (int i = 0; i < (int)(sizeof keys / sizeof *keys); i++) {
         text_color(DIM);
         at(x, y + 3 + i);
-        sdtx_printf("%-11s", keys[i]);
+        sdtx_printf("%-*s", key_cols, keys[i]);
         text_color(WHITE);
         switch (i) {
         case 0: text_color(r->flags & REPLAY_GOAL ? BLUE : AMBER); sdtx_puts(text); break;
@@ -432,6 +449,15 @@ static void draw_detail(const Browser *b, float x, float y)
             } else sdtx_puts("--");
             break;
         case 6: text_color(r->crc_ok ? WHITE : RED); sdtx_puts(r->crc_ok ? "OK" : "BAD"); break;
+        case 7:
+            replay_format_datetime(r, text);
+            if (panel_cols < key_cols + REPLAY_DATETIME_SIZE - 1 && strlen(text) >= REPLAY_DATE_SIZE) {
+                text[REPLAY_DATE_SIZE - 1] = '\0';
+                sdtx_puts(text);
+                at(x + key_cols, y + 4 + i);
+                sdtx_puts(text + REPLAY_DATE_SIZE);
+            } else sdtx_puts(text);
+            break;
         }
     }
 }
@@ -442,7 +468,7 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
     float dpi = sapp_dpi_scale(), w = sapp_widthf() / dpi, h = sapp_heightf() / dpi;
     float font = fmaxf(1.0f, floorf(fminf(h / 360.0f, w / 680.0f) * dpi) / dpi), cell = 8 * font;
     int cols = (int)(w / cell), lines = (int)(h / cell);
-    int wide = cols >= 76, list_cols = wide ? 48 : cols, list_line = 5;
+    int wide = cols >= 76, list_cols = wide ? (cols >= DATE_LIST_COLS + 28 ? DATE_LIST_COLS : 48) : cols, list_line = 5;
     lines = (int)((float)lines / ROW_SPACING - 0.5f);
     float list_y = line_top((float)list_line, cell), list_width = (float)list_cols * cell, row_height = cell * ROW_SPACING;
     b->visible = lines - list_line - 3;
@@ -452,7 +478,7 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
         if (b->selected >= b->top + b->visible) b->top = b->selected - b->visible + 1;
         b->follow = 0;
     }
-    if (b->dirty && b->sort >= SORT_JITTER) arrange(b);
+    if (b->dirty && (b->sort == SORT_JITTER || b->sort == SORT_SYNC)) arrange(b);
     if (b->top > b->row_count - b->visible) b->top = b->row_count - b->visible;
     if (b->top < 0) b->top = 0;
 
@@ -553,23 +579,31 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
             if (row == b->selected) action = b->rows[row];
             b->selected = row;
         }
-        draw_row(b, row, 1, (float)(list_line + i), list_cols - 3);
+        draw_row(b, row, 1, (float)(list_line + i), list_cols);
     }
     if (wide) {
         float detail = (float)list_cols + 3;
+        int panel_cols = cols - 1 - (int)detail, clear_cols = 14, disc_clear_cols = 7;
         upper(text, sizeof text, "BUILD " MONKEYSEE_VERSION);
         text_color(DIM);
         at((float)(cols - (int)strlen(text) - 1), 0);
         sdtx_puts(text);
-        if (b->selected >= 0) draw_detail(b, detail, 1);
-        float top = line_top((float)(lines - 6), cell) + gap, tall = row_height - 2 * gap;
-        if (ui_button(ui, detail * cell, line_top((float)(lines - 7), cell) + gap, (float)(cols - 1) * cell - detail * cell,
-                      tall, cell, "PLAY ALL"))
+        if (b->selected >= 0) draw_detail(b, detail, 1, panel_cols);
+        float tall = row_height - 2 * gap, left = detail * cell, right = (float)(cols - 1) * cell;
+        if (ui_button(ui, left, line_top((float)(lines - 7), cell) + gap, panel_cols * cell, tall, cell, "PLAY ALL"))
             action = BROWSER_PLAY_ALL;
-        float clear = 14 * cell, left = detail * cell, right = (float)(cols - 1) * cell, small = 9 * cell;
-        if (!export_label) ui_button_off(ui, left, top, right - left - clear - cell, tall, cell, "EXPORT ALL TO VIDEO", "DESKTOP ONLY");
-        else if (ui_button(ui, left, top, right - left - clear - cell, tall, cell, export_label)) action = BROWSER_EXPORT_ALL;
-        if (ui_button(ui, right - clear, top, clear, tall, cell, "CLEAR REPLAYS")) action = BROWSER_CLEAR_CARDS;
+        const char *export_text = export_label ? export_label : "EXPORT ALL TO VIDEO";
+        int split_cols = panel_cols - clear_cols - 1;
+        int stack = (int)strlen(export_text) + 2 > split_cols;
+        int export_cols = stack ? panel_cols : split_cols;
+        float top = line_top((float)(lines - 6), cell) + gap;
+        snprintf(text, sizeof text, "%.*s", export_cols - 2, export_text);
+        if (!export_label) ui_button_off(ui, left, top, export_cols * cell, tall, cell, text, "DESKTOP ONLY");
+        else if (ui_button(ui, left, top, export_cols * cell, tall, cell, text)) action = BROWSER_EXPORT_ALL;
+        float clear_x = stack ? left : right - clear_cols * cell;
+        float clear_y = stack ? top + row_height : top;
+        if (ui_button(ui, clear_x, clear_y, (stack ? panel_cols : clear_cols) * cell, tall, cell, "CLEAR REPLAYS"))
+            action = BROWSER_CLEAR_CARDS;
         for (int game = GAME_SMB1; game <= GAME_SMB2; game++) {
             float line = (float)(lines - 5 + game);
             int known = b->library->discs.score[game] != 0;
@@ -581,18 +615,22 @@ int browser_draw(Browser *b, Renderer *renderer, Ui *ui, const char *status, con
                 sdtx_puts("--");
                 continue;
             }
-            int length = snprintf(NULL, 0, "%s", base_name(b->library->discs.path[game]));
-            int room = cols - (int)detail - 23;
-            if (length > room) length = room;
-            sdtx_printf("%.*s", length, base_name(b->library->discs.path[game]));
-            float x = (detail + 12.0f + (float)length) * cell;
-            if (ui_button(ui, x, line_top(line, cell) + gap, small, tall, cell, "CLEAR")) action = BROWSER_CLEAR_DISC(game);
+            int room = panel_cols - 12 - disc_clear_cols;
+            sdtx_printf("%.*s", room, base_name(b->library->discs.path[game]));
+            if (ui_button(ui, right - disc_clear_cols * cell, line_top(line, cell) + gap, disc_clear_cols * cell,
+                          tall, cell, "CLEAR")) action = BROWSER_CLEAR_DISC(game);
         }
     }
     if (status) {
         text_color(AMBER);
         at(1, (float)(lines - 2));
         sdtx_printf("%.*s", cols - 2, status);
+    } else if (!wide && list_cols < DATE_LIST_COLS && b->selected >= 0) {
+        char date[REPLAY_DATE_SIZE];
+        replay_format_date(replay_at(b, b->rows[b->selected]), date);
+        text_color(DIM);
+        at(1, (float)(lines - 2));
+        sdtx_printf("SAVED %s", date);
     }
     text_color(DIM);
     at(1, (float)(lines - 1));

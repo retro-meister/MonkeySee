@@ -177,11 +177,13 @@ static int cmd_list(const char *path)
     const Replay *replays = list.items;
     int count = list.count;
 
-    printf("  #  label  outcome   frames  character  stage  crc\n");
+    printf("  #  label  outcome   frames  character  stage  crc  saved\n");
     for (int i = 0; i < count; i++) {
         const Replay *r = &replays[i];
-        printf("%3d  %-5s  %-8s  %6d  %-9s  %5u  %s\n", i, r->label, replay_outcome(r), r->frame_count, replay_character(r),
-               r->stage_id, r->crc_ok ? "ok" : "bad");
+        char date[REPLAY_DATE_SIZE];
+        replay_format_date(r, date);
+        printf("%3d  %-5s  %-8s  %6d  %-9s  %5u  %-3s  %s\n", i, r->label, replay_outcome(r), r->frame_count,
+               replay_character(r), r->stage_id, r->crc_ok ? "ok" : "bad", date);
     }
     replays_free(&list);
     return EXIT_OK;
