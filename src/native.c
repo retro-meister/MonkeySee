@@ -9,7 +9,9 @@
 #include "native.h"
 #include "sokol_app.h"
 
+#ifndef __EMSCRIPTEN__
 static char chosen[NATIVE_MAX_FILES][LIBRARY_PATH_SIZE];
+#endif
 
 #if defined(__APPLE__)
 #import <AppKit/AppKit.h>
@@ -121,9 +123,9 @@ static int run_picker(const char *zenity, const char *kdialog, int multiple)
         if (!f) continue;
         int count = 0;
         char line[LIBRARY_PATH_SIZE];
-        while (count < (multiple ? NATIVE_MAX_FILES : 1) && fgets(line, sizeof line, f)) {
+        while (fgets(line, sizeof line, f)) {
             line[strcspn(line, "\r\n")] = '\0';
-            if (line[0]) strcpy(chosen[count++], line);
+            if (line[0] && count < (multiple ? NATIVE_MAX_FILES : 1)) strcpy(chosen[count++], line);
         }
         int status = pclose(f);
         if (status == 0 || count) return count;
@@ -200,27 +202,56 @@ EM_JS(void, web_listen, (void), {
             return [];
         }
     };
-    const fromHandles = async function(list, dialog, failed) {
+    const readSelection = async function(items, dialog, failed) {
         const files = [], kept = [];
-        for (const handle of list) {
-            if (!handle || handle.kind !== "file") {
-                failed++;
-                continue;
+        const addFile = (file, handle) => {
+            if (!file) return;
+            files.push(file);
+            kept.push(handle);
+        };
+        const readHandle = async (handle) => {
+            if (handle.kind === "file") {
+                addFile(await handle.getFile(), handle);
+            } else if (handle.kind === "directory") {
+                for await (const child of handle.values()) {
+                    try { await readHandle(child); } catch (e) { failed++; }
+                }
             }
+        };
+        const readEntry = async (entry) => {
+            if (entry.isFile) {
+                addFile(await new Promise((resolve, reject) => entry.file(resolve, reject)), null);
+            } else if (entry.isDirectory) {
+                const reader = entry.createReader();
+                while (true) {
+                    const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+                    if (!batch.length) break;
+                    for (const child of batch) {
+                        try { await readEntry(child); } catch (e) { failed++; }
+                    }
+                }
+            }
+        };
+        for (const item of items) {
             try {
-                files.push(await handle.getFile());
-                kept.push(handle);
+                const handle = await item.handle;
+                if (handle) await readHandle(handle);
+                else if (item.entry) await readEntry(item.entry);
+                else addFile(item.file, null);
             } catch (e) {
                 failed++;
             }
         }
         await Module.monkeyseeFiles(files, dialog, kept, failed);
     };
-    Module.monkeyseeFiles = async function(files, dialog, picked, failed) {
+    const fromHandles = (list, dialog, failed) => readSelection(list.map(handle => ({handle})), dialog, failed);
+    let imports = Promise.resolve();
+    const importFiles = async function(files, dialog, picked, failed) {
         const paths = [];
         failed = failed || 0;
         for (let i = 0; i < files.length; i++) {
             const file = files[i];
+            if (!/[.](iso|gcm|raw|gci)$/i.test(file.name)) continue;
             const key = file.name + "\n" + file.size + "\n" + file.lastModified;
             let path = stored.get(key);
             if (!path) {
@@ -228,8 +259,9 @@ EM_JS(void, web_listen, (void), {
                     const data = new Uint8Array(await file.arrayBuffer());
                     const dir = "/files/" + next++;
                     FS.mkdirTree(dir);
-                    FS.createDataFile(dir, file.name, data, true, false, true);
-                    path = dir + "/" + file.name;
+                    const name = file.name.replaceAll("\r", "_").replaceAll("\n", "_");
+                    FS.createDataFile(dir, name, data, true, false, true);
+                    path = dir + "/" + name;
                     stored.set(key, path);
                 } catch (e) {
                     failed++;
@@ -242,6 +274,11 @@ EM_JS(void, web_listen, (void), {
         const text = stringToNewUTF8(paths.join("\n"));
         _native_web_files(dialog, failed, text);
         _free(text);
+    };
+    Module.monkeyseeFiles = function(files, dialog, picked, failed) {
+        const run = () => importFiles(files, dialog, picked, failed);
+        imports = imports.then(run, run);
+        return imports;
     };
     Module.monkeyseeRelease = function(keep) {
         const used = new Set(keep.split("\n"));
@@ -279,14 +316,18 @@ EM_JS(void, web_listen, (void), {
     window.addEventListener("dragover", (e) => e.preventDefault());
     window.addEventListener("drop", (e) => {
         e.preventDefault();
-        const items = Array.from(e.dataTransfer.items);
+        const items = Array.from(e.dataTransfer.items).filter(item => item.kind === "file");
         const files = Array.from(e.dataTransfer.files);
-        if (!items.length || !items[0].getAsFileSystemHandle) {
+        if (!items.length) {
             Module.monkeyseeFiles(files, 0);
             return;
         }
-        const pending = items.map((item) => item.getAsFileSystemHandle());
-        Promise.all(pending).then((list) => fromHandles(list, 0, 0), () => Module.monkeyseeFiles(files, 0));
+        const selection = items.map(item => ({
+            handle: item.getAsFileSystemHandle?.().catch(() => null),
+            entry: item.webkitGetAsEntry?.(),
+            file: item.getAsFile(),
+        }));
+        readSelection(selection, 0, 0);
     });
     recall().then(async (list) => {
         if (!list.length) return;
@@ -324,10 +365,15 @@ EM_JS(void, web_release, (const char *keep), {
 
 EMSCRIPTEN_KEEPALIVE void native_web_files(int dialog, int failed, const char *paths)
 {
+    int capacity = *paths != '\0';
+    for (const char *p = paths; *p; p++) capacity += *p == '\n';
+    char (*chosen)[LIBRARY_PATH_SIZE] = capacity ? malloc((size_t)capacity * sizeof *chosen) : NULL;
     int count = 0;
-    while (*paths && count < NATIVE_MAX_FILES) {
+    if (capacity && !chosen) failed++;
+    while (*paths && chosen) {
         size_t n = strcspn(paths, "\n");
-        snprintf(chosen[count++], LIBRARY_PATH_SIZE, "%.*s", (int)n, paths);
+        if (n < LIBRARY_PATH_SIZE) snprintf(chosen[count++], LIBRARY_PATH_SIZE, "%.*s", (int)n, paths);
+        else failed++;
         paths += n;
         if (*paths) paths++;
     }
@@ -336,6 +382,7 @@ EMSCRIPTEN_KEEPALIVE void native_web_files(int dialog, int failed, const char *p
     void *data = dialog ? opened_data : dropped_data;
     if (dialog) opened = NULL;
     if (done) done(data, chosen, count);
+    free(chosen);
 }
 
 int native_skipped(void)

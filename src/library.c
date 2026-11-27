@@ -56,27 +56,20 @@ const char *library_load_card(const char *path, Card *card)
 
 static void absolute(char *out, const char *path);
 
-static const char *add_card(Replays *replays, const char *path)
+static const char *add_card(Replays *replays, const char *path, int *matched)
 {
     Card card;
     const char *err = library_load_card(path, &card);
     if (err) return err;
-    char (*cards)[LIBRARY_PATH_SIZE] = realloc(replays->cards, (size_t)(replays->card_count + 1) * sizeof *cards);
-    if (!cards) {
-        card_free(&card);
-        return "out of memory";
-    }
-    replays->cards = cards;
-    absolute(replays->cards[replays->card_count], path);
-    int index = replays->card_count++;
+    int first = replays->count;
     for (int i = 0; i < card.count; i++) {
         if (!replay_game(&card.files[i])) continue;
         if (replays->count == replays->capacity) {
             int grown = replays->capacity ? replays->capacity * 2 : 64;
             Replay *more = realloc(replays->items, (size_t)grown * sizeof *more);
             if (!more) {
-                card_free(&card);
-                return "out of memory";
+                err = "out of memory";
+                break;
             }
             replays->items = more;
             replays->capacity = grown;
@@ -85,9 +78,11 @@ static const char *add_card(Replays *replays, const char *path)
         err = replay_parse(&card.files[i], r);
         if (err) {
             fprintf(stderr, "monkeysee: %s: %s: %s\n", path, card.files[i].name, err);
+            err = NULL;
             continue;
         }
-        r->card = index;
+        if (matched) *matched = 1;
+        r->card = replays->card_count;
         int duplicate = 0;
         for (int k = 0; k < replays->count && !duplicate; k++) {
             const Replay *o = &replays->items[k];
@@ -98,7 +93,16 @@ static const char *add_card(Replays *replays, const char *path)
         else replays->count++;
     }
     card_free(&card);
-    return NULL;
+    if (!err && replays->count > first) {
+        char (*cards)[LIBRARY_PATH_SIZE] = realloc(replays->cards, (size_t)(replays->card_count + 1) * sizeof *cards);
+        if (cards) {
+            replays->cards = cards;
+            absolute(replays->cards[replays->card_count++], path);
+        } else err = "out of memory";
+    }
+    if (err)
+        while (replays->count > first) replay_free(&replays->items[--replays->count]);
+    return err;
 }
 
 static void absolute(char *out, const char *path)
@@ -145,7 +149,7 @@ typedef struct {
     Discs *discs;
     Replays *replays;
     int found;
-    int cards;
+    int matched;
 } Search;
 
 static void visit(Search *search, const char *path, const char *name)
@@ -153,9 +157,8 @@ static void visit(Search *search, const char *path, const char *name)
     if (search->discs && (has_extension(name, "iso") || has_extension(name, "gcm")))
         search->found += add_disc(search->discs, path);
     if (search->replays && (has_extension(name, "gci") || has_extension(name, "raw"))) {
-        const char *err = add_card(search->replays, path);
+        const char *err = add_card(search->replays, path, &search->matched);
         if (err) fprintf(stderr, "monkeysee: %s\n", err);
-        else search->cards++;
     }
 }
 
@@ -210,7 +213,7 @@ const char *replays_add(Replays *replays, const char *path)
 {
     Search search = {.replays = replays};
     if (walk_folder(path, &search)) return NULL;
-    return add_card(replays, path);
+    return add_card(replays, path, NULL);
 }
 
 static int compare_replays(const void *a, const void *b)
@@ -256,16 +259,16 @@ const char *library_add(Library *library, const char *path, int kinds)
     Search search = {.discs = kinds & LIBRARY_DISCS ? &library->discs : NULL,
                      .replays = kinds & LIBRARY_CARDS ? &library->replays : NULL};
     if (walk_folder(path, &search)) {
-        if (search.cards) return remember(library, path, first);
-        if (search.found) return NULL;
+        if (library->replays.count > first) return remember(library, path, first);
+        if (search.found || search.matched) return NULL;
         if (kinds == LIBRARY_DISCS) return fail("%s: no disc images found", path);
-        if (kinds == LIBRARY_CARDS) return fail("%s: no memory cards found", path);
-        return fail("%s: no memory cards or disc images found", path);
+        if (kinds == LIBRARY_CARDS) return fail("%s: no Super Monkey Ball replays found", path);
+        return fail("%s: no Super Monkey Ball replays or disc images found", path);
     }
     if ((kinds & LIBRARY_DISCS) && add_disc(&library->discs, path)) return NULL;
     if (!(kinds & LIBRARY_CARDS)) return fail("%s: not a Super Monkey Ball disc image", path);
-    const char *err = add_card(&library->replays, path);
-    return err ? err : remember(library, path, first);
+    const char *err = add_card(&library->replays, path, NULL);
+    return err || library->replays.count == first ? err : remember(library, path, first);
 }
 
 void library_clear_cards(Library *library)

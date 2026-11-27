@@ -4,7 +4,7 @@
 #include "library.h"
 
 #define NATIVE_UNSUPPORTED (-1)
-#define NATIVE_MAX_FILES 16
+#define NATIVE_MAX_FILES 1024
 
 enum { NATIVE_CARDS, NATIVE_DISCS };
 

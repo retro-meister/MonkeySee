@@ -183,7 +183,7 @@ static void added(Viewer *v)
     if (err) set_status(v, err);
 #ifdef __EMSCRIPTEN__
     native_release(v->library);
-    if (native_skipped()) set_status(v, "SKIPPED FOLDERS OR UNREADABLE FILES");
+    if (native_skipped()) set_status(v, "SKIPPED UNREADABLE FILES");
 #endif
 }
 
@@ -423,16 +423,20 @@ static void viewer_frame(void *data)
     ui_end_frame(&v->ui);
 }
 
-static void add_path(Viewer *v, const char *path, int kinds)
+static int add_path(Viewer *v, const char *path, int kinds)
 {
     const char *err = library_add(v->library, path, kinds);
     if (err) set_status(v, err);
+    return !err;
 }
 
 static void drop_files(Viewer *v)
 {
     set_status(v, NULL);
-    for (int i = 0; i < sapp_get_num_dropped_files(); i++) add_path(v, sapp_get_dropped_file_path(i), LIBRARY_DISCS | LIBRARY_CARDS);
+    int loaded = 0;
+    for (int i = 0; i < sapp_get_num_dropped_files(); i++)
+        loaded |= add_path(v, sapp_get_dropped_file_path(i), LIBRARY_DISCS | LIBRARY_CARDS);
+    if (loaded) set_status(v, NULL);
     added(v);
 }
 
@@ -441,7 +445,9 @@ static void files_dropped(void *data, char (*paths)[LIBRARY_PATH_SIZE], int coun
 {
     Viewer *v = data;
     set_status(v, NULL);
-    for (int i = 0; i < count; i++) add_path(v, paths[i], LIBRARY_DISCS | LIBRARY_CARDS);
+    int loaded = 0;
+    for (int i = 0; i < count; i++) loaded |= add_path(v, paths[i], LIBRARY_DISCS | LIBRARY_CARDS);
+    if (loaded) set_status(v, NULL);
     added(v);
 }
 #endif
@@ -451,7 +457,9 @@ static void files_chosen(void *data, char (*paths)[LIBRARY_PATH_SIZE], int count
     Viewer *v = data;
     v->dialog = 0;
     set_status(v, NULL);
-    for (int i = 0; i < count; i++) add_path(v, paths[i], v->dialog_kinds);
+    int loaded = 0;
+    for (int i = 0; i < count; i++) loaded |= add_path(v, paths[i], v->dialog_kinds);
+    if (loaded) set_status(v, NULL);
     added(v);
 }
 
@@ -605,9 +613,9 @@ int viewer_run(Library *library, int open)
         .high_dpi = true,
 #ifndef __EMSCRIPTEN__
         .enable_dragndrop = true,
-#endif
-        .max_dropped_files = 16,
+        .max_dropped_files = NATIVE_MAX_FILES,
         .max_dropped_file_path_length = LIBRARY_PATH_SIZE,
+#endif
         .window_title = "MonkeySee",
         .logger.func = slog_func,
     };
