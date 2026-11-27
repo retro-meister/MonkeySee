@@ -267,8 +267,8 @@ static void start_export(Viewer *v, int sim)
         v->notice = "NO SAVE DIALOG ON THIS PLATFORM";
     }
 #else
-    if (!sim) {
-        v->notice = "DOLPHIN EXPORT NEEDS THE DESKTOP VERSION";
+    if (!sim || !native_web_record_available()) {
+        v->notice = "DESKTOP VERSION REQUIRED";
         return;
     }
     if (v->web_recording) return;
@@ -279,12 +279,13 @@ static void start_export(Viewer *v, int sim)
         return;
     }
     if (!native_web_record_start(name)) {
-        v->notice = "BROWSER DOES NOT SUPPORT VIDEO RECORDING";
+        v->notice = "CANNOT START VIDEO EXPORT";
         return;
     }
     v->play_all = 0;
     v->speed = 2;
     v->paused = 0;
+    v->seek_target = 0;
     v->accumulator = 0;
     v->error = NULL;
     v->notice = NULL;
@@ -326,19 +327,22 @@ static void playback_frame(Viewer *v)
     if (value < 0) value = 0;
 #ifndef VIEWER_EXPORT
     if (v->web_recording) {
-        native_web_record_progress(p->next_frame, p->verified);
-        if (v->error || p->next_frame >= p->verified) {
+        int status = native_web_record_status();
+        if (v->error || status != NATIVE_RECORD_ACTIVE) {
+            if (v->error) native_web_record_stop(0);
+            v->web_recording = 0;
+            v->web_record_tail = 0;
+            v->paused = 1;
+            if (!v->error) v->notice = status == NATIVE_RECORD_READY ? "VIDEO READY TO DOWNLOAD" : "VIDEO EXPORT FAILED";
+        } else if (p->next_frame >= p->verified) {
+            double before = v->web_record_tail;
             v->web_record_tail += sapp_frame_duration();
-            if (v->error || v->web_record_tail >= 0.25) {
-                native_web_record_stop(!v->error);
-                v->web_recording = 0;
-                v->web_record_tail = 0;
-                v->paused = 1;
-                if (!v->error) v->notice = "VIDEO SAVED";
-            }
-        }
-        return;
+            if (before < 0.25 && v->web_record_tail >= 0.25) native_web_record_stop(1);
+        } else native_web_record_progress(p->next_frame, p->verified);
     }
+#endif
+#ifndef VIEWER_EXPORT
+    if (!v->web_recording)
 #endif
     if (ui_slider(&v->ui, 1, seek[0], seek[1], seek[2], seek[3], &value)) {
         v->paused = 1;
@@ -370,9 +374,17 @@ static void playback_frame(Viewer *v)
 #else
     ui_button_off(&v->ui, button[0], button[1], button[2], button[3], v->renderer.panel_cell,
                   "EXPORT VIDEO (DOLPHIN)", "DESKTOP VERSION REQUIRED");
-    if (ui_button(&v->ui, button_sim[0], button_sim[1], button_sim[2], button_sim[3], v->renderer.panel_cell,
-                  "EXPORT VIDEO (SIM)"))
+    if (v->web_recording) {
+        const char *label = v->web_record_tail >= 0.25 ? "FINISHING SIM..." : "RECORDING SIM...";
+        ui_button_off(&v->ui, button_sim[0], button_sim[1], button_sim[2], button_sim[3], v->renderer.panel_cell,
+                      label, label);
+    } else if (!native_web_record_available()) {
+        ui_button_off(&v->ui, button_sim[0], button_sim[1], button_sim[2], button_sim[3], v->renderer.panel_cell,
+                      "EXPORT VIDEO (SIM)", "DESKTOP VERSION REQUIRED");
+    } else if (ui_button(&v->ui, button_sim[0], button_sim[1], button_sim[2], button_sim[3], v->renderer.panel_cell,
+                         "EXPORT VIDEO (SIM)")) {
         start_export(v, 1);
+    }
 #endif
 }
 
@@ -420,6 +432,9 @@ static void viewer_frame(void *data)
         }
     }
     renderer_present(&v->renderer);
+#ifndef VIEWER_EXPORT
+    if (v->web_recording) native_web_record_frame();
+#endif
     ui_end_frame(&v->ui);
 }
 
@@ -547,7 +562,12 @@ static void viewer_event(const sapp_event *event, void *data)
 {
     Viewer *v = data;
     if (!v->initialized) return;
-    if (event->type == SAPP_EVENTTYPE_UNFOCUSED) { v->paused = 1; v->accumulator = 0; }
+    if (event->type == SAPP_EVENTTYPE_UNFOCUSED) {
+#ifndef VIEWER_EXPORT
+        if (!v->web_recording)
+#endif
+        { v->paused = 1; v->accumulator = 0; }
+    }
     ui_event(&v->ui, event);
     if (event->type == SAPP_EVENTTYPE_FILES_DROPPED) {
         drop_files(v);
