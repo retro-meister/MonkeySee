@@ -1,10 +1,10 @@
 # MonkeySee
 
+View the website version here: <https://monkeysee.pages.dev/>
+
 MonkeySee is a replay analyser for *Super Monkey Ball* and *Super Monkey Ball 2*. The games' replay files do not store the input data, but MonkeySee is able to recover the exact original inputs by implementing a lightweight simulation of the physics and reconstructing the inputs frame-by-frame. It works very quickly so hundreds of replays from a memory card can be scanned within seconds. The inputs can be replayed back in an interactive 3D viewer (desktop and web) or in Dolphin. MonkeySee also includes a CLI.
 
 MonkeySee can calculate a JIT (jitter) score from 0-1 for each replay, which is a general heuristic of how jittery/unnatural the movements are. High values close to 1 indicate rapid-pausing (the most common cheating method in replays).
-
-View the website version here: <https://monkeysee.pages.dev/>
 
 ![MonkeySee](media/screenshot.png)
 
