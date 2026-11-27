@@ -6,6 +6,10 @@ MonkeySee can calculate a JIT (jitter) score from 0-1 for each replay, which is 
 
 View the website version here: <https://monkeysee.pages.dev/>
 
+![MonkeySee](media/screenshot.png)
+
+https://github.com/user-attachments/assets/1bddc6b9-cac4-4460-bbd7-efb0e7631c76
+
 ## Requirements
 
 - GameCube disc images (`.iso` / `.gcm`) for *Super Monkey Ball* and/or *Super Monkey Ball 2*.
