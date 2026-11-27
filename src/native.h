@@ -18,6 +18,9 @@ void native_maximize(void);
 void native_on_drop(NativeOpened done, void *data);
 int native_skipped(void);
 void native_release(const Library *library);
+int native_web_record_start(const char *name);
+void native_web_record_progress(int frame, int total);
+void native_web_record_stop(int save);
 #endif
 
 #endif

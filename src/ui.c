@@ -1,3 +1,4 @@
+#include <math.h>
 #include <string.h>
 
 #include "ui.h"
@@ -43,7 +44,10 @@ static void draw_button(float x, float y, float w, float h, float cell, const ch
     sgl_c3f(back[0], back[1], back[2]);
     fill(x, y, w, h);
     sdtx_color3f(ink[0], ink[1], ink[2]);
-    sdtx_pos((x + w * 0.5f) / cell - (float)strlen(label) * 0.5f, (y + h * 0.5f) / cell - 0.5f);
+    float dpi = sapp_dpi_scale();
+    float left = x + (w - (float)strlen(label) * cell) * 0.5f;
+    float top = y + (h - cell) * 0.5f;
+    sdtx_pos(roundf(left * dpi) / (cell * dpi), roundf(top * dpi) / (cell * dpi));
     sdtx_puts(label);
 }
 

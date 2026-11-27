@@ -345,7 +345,7 @@ static int record_replay(const char *iso_path, const Replay *r, int wide, int so
     }
     fprintf(stderr, "%s: %d/%d frames recovered and verified\n", r->label, p->verified, r->frame_count);
     if (p->verified < r->frame_count) print_mismatch(stderr, &p->replay, &p->mismatch);
-    if (source == SOURCE_SIM) err = render_video(p, wide, out_path);
+    if (source == SOURCE_SIM) err = render_video(p, iso_path, wide, out_path);
     else err = record_panel(iso_path, p, wide, source, out_path);
     int code = err ? EXIT_ERROR : p->verified < r->frame_count ? EXIT_DESYNC : EXIT_OK;
     if (err) fprintf(stderr, "monkeysee: %s\n", err);

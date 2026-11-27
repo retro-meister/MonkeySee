@@ -21,6 +21,7 @@ typedef struct {
     int max_vertices;
     float panel_cell;
     float button[4];
+    float button_sim[4];
     float seek[4];
     int initialized;
     const char *error;
@@ -40,7 +41,7 @@ const char *renderer_stage(Renderer *renderer, const Stage *stage);
 void renderer_load_stick(Renderer *renderer, const char *iso_path);
 void renderer_present(Renderer *renderer);
 void renderer_free(Renderer *renderer);
-const char *render_video(Playback *playback, int wide, const char *out_path);
+const char *render_video(Playback *playback, const char *iso_path, int wide, const char *out_path);
 void renderer_scene(Renderer *renderer, const Playback *playback, int x, int y, int width, int height);
 const char *renderer_frame(Renderer *renderer, const Playback *playback, const Panel *panel, int paused, float speed,
                            const char *error, const char *notice, int saved_frame);

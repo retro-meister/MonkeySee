@@ -46,6 +46,11 @@ typedef struct {
     char export_label[64];
 #ifdef VIEWER_EXPORT
     Export export;
+    int export_sim;
+    int pending_export_sim;
+#else
+    int web_recording;
+    double web_record_tail;
 #endif
 } Viewer;
 
@@ -58,6 +63,13 @@ static void set_status(Viewer *v, const char *text)
 
 static void close_playback(Viewer *v)
 {
+#ifndef VIEWER_EXPORT
+    if (v->web_recording) {
+        native_web_record_stop(0);
+        v->web_recording = 0;
+        v->web_record_tail = 0;
+    }
+#endif
     v->seek_target = 0;
     if (!v->playback) return;
     panel_free(&v->panel);
@@ -195,8 +207,10 @@ static void export_chosen(void *data, const char *path)
     v->dialog = 0;
     if (!path || !v->playback) return;
     const Replay *r = &v->playback->replay;
-    const char *args[] = {"video", "--source", "dolphin", v->library->discs.path[r->game],
+    const char *source = v->pending_export_sim ? "sim" : "dolphin";
+    const char *args[] = {"video", "--source", source, v->library->discs.path[r->game],
                           v->library->replays.cards[r->card], r->name};
+    v->export_sim = v->pending_export_sim;
     v->notice = export_start(&v->export, args, 6, path);
 }
 
@@ -218,6 +232,7 @@ static void export_all_chosen(void *data, const char *path)
         return;
     }
     for (int i = 0; i < v->library->source_count; i++) args[n++] = v->library->sources[i];
+    v->export_sim = 0;
     const char *err = export_start(&v->export, args, n, path);
     set_status(v, err ? err : NULL);
 }
@@ -237,21 +252,44 @@ static void start_export_all(Viewer *v)
 }
 #endif
 
-static void start_export(Viewer *v)
+static void start_export(Viewer *v, int sim)
 {
-#ifdef VIEWER_EXPORT
     Playback *p = v->playback;
-    if (v->dialog || v->export.running) return;
     char name[64];
     snprintf(name, sizeof name, "SMB%d-%s.mp4", p->replay.game, p->replay.label);
+#ifdef VIEWER_EXPORT
+    if (v->dialog || v->export.running) return;
     v->paused = 1;
     v->dialog = 1;
+    v->pending_export_sim = sim;
     if (native_save(name, export_chosen, v) == NATIVE_UNSUPPORTED) {
         v->dialog = 0;
         v->notice = "NO SAVE DIALOG ON THIS PLATFORM";
     }
 #else
-    v->notice = "VIDEO EXPORT NEEDS THE DESKTOP VERSION";
+    if (!sim) {
+        v->notice = "DOLPHIN EXPORT NEEDS THE DESKTOP VERSION";
+        return;
+    }
+    if (v->web_recording) return;
+    const char *err = playback_seek(p, 1);
+    if (err) {
+        v->error = err;
+        v->paused = 1;
+        return;
+    }
+    if (!native_web_record_start(name)) {
+        v->notice = "BROWSER DOES NOT SUPPORT VIDEO RECORDING";
+        return;
+    }
+    v->play_all = 0;
+    v->speed = 2;
+    v->paused = 0;
+    v->accumulator = 0;
+    v->error = NULL;
+    v->notice = NULL;
+    v->web_recording = 1;
+    v->web_record_tail = 0;
 #endif
 }
 
@@ -286,17 +324,55 @@ static void playback_frame(Viewer *v)
     }
     float *seek = v->renderer.seek, value = p->verified > 1 ? (float)(p->next_frame - 1) / (float)(p->verified - 1) : 1;
     if (value < 0) value = 0;
+#ifndef VIEWER_EXPORT
+    if (v->web_recording) {
+        native_web_record_progress(p->next_frame, p->verified);
+        if (v->error || p->next_frame >= p->verified) {
+            v->web_record_tail += sapp_frame_duration();
+            if (v->error || v->web_record_tail >= 0.25) {
+                native_web_record_stop(!v->error);
+                v->web_recording = 0;
+                v->web_record_tail = 0;
+                v->paused = 1;
+                if (!v->error) v->notice = "VIDEO SAVED";
+            }
+        }
+        return;
+    }
+#endif
     if (ui_slider(&v->ui, 1, seek[0], seek[1], seek[2], seek[3], &value)) {
         v->paused = 1;
         v->seek_target = 1 + (int)(value * (float)(p->verified - 1) + 0.5f);
     }
     float *button = v->renderer.button;
+    float *button_sim = v->renderer.button_sim;
 #ifdef VIEWER_EXPORT
-    const char *label = v->export.running ? "RECORDING IN DOLPHIN..." : "EXPORT VIDEO";
-    if (ui_button(&v->ui, button[0], button[1], button[2], button[3], v->renderer.panel_cell, label)) start_export(v);
+    if (v->export.running) {
+        if (v->export_sim) {
+            ui_button_off(&v->ui, button[0], button[1], button[2], button[3], v->renderer.panel_cell,
+                          "EXPORT VIDEO (DOLPHIN)", "RECORDING SIM...");
+            ui_button(&v->ui, button_sim[0], button_sim[1], button_sim[2], button_sim[3], v->renderer.panel_cell,
+                      "RECORDING SIM...");
+        } else {
+            ui_button(&v->ui, button[0], button[1], button[2], button[3], v->renderer.panel_cell,
+                      "RECORDING IN DOLPHIN...");
+            ui_button_off(&v->ui, button_sim[0], button_sim[1], button_sim[2], button_sim[3], v->renderer.panel_cell,
+                          "EXPORT VIDEO (SIM)", "RECORDING IN DOLPHIN...");
+        }
+    } else {
+        if (ui_button(&v->ui, button[0], button[1], button[2], button[3], v->renderer.panel_cell,
+                      "EXPORT VIDEO (DOLPHIN)"))
+            start_export(v, 0);
+        if (ui_button(&v->ui, button_sim[0], button_sim[1], button_sim[2], button_sim[3], v->renderer.panel_cell,
+                      "EXPORT VIDEO (SIM)"))
+            start_export(v, 1);
+    }
 #else
-    ui_button_off(&v->ui, button[0], button[1], button[2], button[3], v->renderer.panel_cell, "EXPORT VIDEO",
-                  "DESKTOP VERSION REQUIRED");
+    ui_button_off(&v->ui, button[0], button[1], button[2], button[3], v->renderer.panel_cell,
+                  "EXPORT VIDEO (DOLPHIN)", "DESKTOP VERSION REQUIRED");
+    if (ui_button(&v->ui, button_sim[0], button_sim[1], button_sim[2], button_sim[3], v->renderer.panel_cell,
+                  "EXPORT VIDEO (SIM)"))
+        start_export(v, 1);
 #endif
 }
 
@@ -395,6 +471,19 @@ static void open_files(Viewer *v, int kind)
 static void playback_event(Viewer *v, const sapp_event *event)
 {
     if (event->type != SAPP_EVENTTYPE_KEY_DOWN) return;
+#ifndef VIEWER_EXPORT
+    if (v->web_recording) {
+        if (event->key_code == SAPP_KEYCODE_ESCAPE) {
+            native_web_record_stop(0);
+            v->web_recording = 0;
+            v->web_record_tail = 0;
+            v->paused = 1;
+            v->notice = "RECORDING CANCELLED";
+            sapp_consume_event();
+        }
+        return;
+    }
+#endif
     if (event->key_repeat && event->key_code != SAPP_KEYCODE_LEFT && event->key_code != SAPP_KEYCODE_RIGHT) return;
     if (event->key_code != SAPP_KEYCODE_F5 && event->key_code != SAPP_KEYCODE_F9) v->notice = NULL;
     Playback *p = v->playback;
@@ -425,7 +514,11 @@ static void playback_event(Viewer *v, const sapp_event *event)
     case SAPP_KEYCODE_COMMA: if (v->speed > 0) v->speed--; break;
     case SAPP_KEYCODE_PERIOD: if (v->speed < 4) v->speed++; break;
     case SAPP_KEYCODE_V:
-        start_export(v);
+#ifdef VIEWER_EXPORT
+        start_export(v, 0);
+#else
+        start_export(v, 1);
+#endif
         sapp_consume_event();
         return;
     case SAPP_KEYCODE_ESCAPE:

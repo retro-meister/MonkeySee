@@ -392,4 +392,96 @@ int native_save(const char *name, NativeSaved done, void *data)
     return NATIVE_UNSUPPORTED;
 }
 
+EM_JS(int, web_record_start, (const char *name), {
+    if (typeof MediaRecorder === "undefined" || !Module.canvas || !Module.canvas.captureStream) return 0;
+    const baseName = UTF8ToString(name);
+    const types = [
+        "video/mp4;codecs=avc1.42E01E",
+        "video/mp4;codecs=avc1",
+        "video/mp4",
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8",
+        "video/webm",
+        ""
+    ];
+    let mime = "";
+    for (const t of types) {
+        if (!t || MediaRecorder.isTypeSupported(t)) { mime = t; break; }
+    }
+    try {
+        const stream = Module.canvas.captureStream(60);
+        const opts = { videoBitsPerSecond: 12000000 };
+        if (mime) opts.mimeType = mime;
+        const recorder = new MediaRecorder(stream, opts);
+        const chunks = [];
+        const ext = (recorder.mimeType || mime).startsWith("video/mp4") ? ".mp4" : ".webm";
+        const dot = baseName.lastIndexOf(".");
+        const filename = (dot > 0 ? baseName.slice(0, dot) : baseName) + ext;
+        recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+        const state = { recorder, stream, chunks, filename, save: false, badge: null };
+        recorder.onstop = () => {
+            stream.getTracks().forEach((t) => t.stop());
+            if (state.badge) { state.badge.remove(); state.badge = null; }
+            if (state.save && chunks.length) {
+                const blob = new Blob(chunks, { type: recorder.mimeType || mime || "video/webm" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 10000);
+            }
+        };
+        const badge = document.createElement("div");
+        badge.style.cssText = "position:fixed;top:12px;right:12px;z-index:9999;padding:8px 12px;" +
+            "background:rgba(12,14,20,0.9);color:#ffbf45;border:1px solid #59abff;" +
+            "font:bold 13px monospace;pointer-events:none;";
+        badge.textContent = "RECORDING SIM... (ESC TO CANCEL)";
+        document.body.appendChild(badge);
+        state.badge = badge;
+        Module.monkeyseeRecorder = state;
+        recorder.start(250);
+        return 1;
+    } catch (e) {
+        return 0;
+    }
+});
+
+EM_JS(void, web_record_progress, (int frame, int total), {
+    const state = Module.monkeyseeRecorder;
+    if (!state || !state.badge) return;
+    const pct = total > 0 ? Math.min(100, Math.round((frame * 100) / total)) : 0;
+    state.badge.textContent = "RECORDING SIM... " + pct + "% (ESC TO CANCEL)";
+});
+
+EM_JS(void, web_record_stop, (int save), {
+    const state = Module.monkeyseeRecorder;
+    Module.monkeyseeRecorder = null;
+    if (!state) return;
+    state.save = !!save;
+    if (state.recorder.state !== "inactive") {
+        state.recorder.stop();
+    } else {
+        state.stream.getTracks().forEach((t) => t.stop());
+        if (state.badge) { state.badge.remove(); state.badge = null; }
+    }
+});
+
+int native_web_record_start(const char *name)
+{
+    return web_record_start(name);
+}
+
+void native_web_record_progress(int frame, int total)
+{
+    web_record_progress(frame, total);
+}
+
+void native_web_record_stop(int save)
+{
+    web_record_stop(save);
+}
+
 #endif

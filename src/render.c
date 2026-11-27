@@ -294,7 +294,7 @@ static void rectangle(float x, float y, float w, float h)
     sgl_end();
 }
 
-#define VIEWER_PANEL_HEIGHT 1450.0f
+#define VIEWER_PANEL_HEIGHT 1504.0f
 
 static float panel_column(float w, float h)
 {
@@ -332,15 +332,16 @@ static void viewer_panel(Renderer *r, const Playback *p, const Panel *panel, flo
         panel_text(&at, 24, 1230, 22, text, 0.92f, 0.92f, 0.92f);
     }
     r->button[0] = 24 * s; r->button[1] = 1258 * s; r->button[2] = (at.width - 48) * s; r->button[3] = 44 * s;
+    r->button_sim[0] = 24 * s; r->button_sim[1] = 1312 * s; r->button_sim[2] = (at.width - 48) * s; r->button_sim[3] = 44 * s;
     float legend_size = fminf(22.0f, (at.width - 48) / 27.0f);
     const char *legend[] = {"ESC LIST / V VIDEO / G GATE", "SPACE PAUSE / ARROWS STEP",
                             "R RESTART / , . SPEED", "F5 SAVE / F9 LOAD"};
-    for (int i = 0; i < 4; i++) panel_text(&at, 24, 1316 + 30.0f * (float)i, legend_size, legend[i], 0.65f, 0.7f, 0.76f);
+    for (int i = 0; i < 4; i++) panel_text(&at, 24, 1370 + 30.0f * (float)i, legend_size, legend[i], 0.65f, 0.7f, 0.76f);
     if (saved_frame >= 0) {
         snprintf(text, sizeof text, "[F %d]", saved_frame);
-        panel_text(&at, 24 + legend_size * 19, 1316 + 30 * 3, legend_size, text, 0.65f, 0.7f, 0.76f);
+        panel_text(&at, 24 + legend_size * 19, 1370 + 30 * 3, legend_size, text, 0.65f, 0.7f, 0.76f);
     }
-    r->panel_cell = panel_canvas(&at, 22);
+    r->panel_cell = panel_canvas(&at, fminf(22.0f, (at.width - 48) / 25.0f));
 }
 
 static void game_hud(Renderer *r, const Playback *p, float w, float h, float x, float y, float width)
@@ -506,10 +507,11 @@ static const char *draw_sim_frame(void *data, int frame, uint8_t *pixels)
     sgl_viewport(0, 0, v->offscreen.width, v->offscreen.height, true);
     PanelPlace at = {v->panel_x, v->panel_y, 1, (float)v->offscreen.width, (float)v->offscreen.height, 0};
     panel_draw(&v->panel, v->renderer.overlay, &at, v->wide, frame, p->replay.label);
+    game_stick(&v->renderer, p, (float)v->scene_x, (float)v->scene_y, (float)v->scene_height);
     return read_frame(&v->renderer, &v->offscreen, pixels, v->offscreen.width * 4);
 }
 
-const char *render_video(Playback *p, int wide, const char *out_path)
+const char *render_video(Playback *p, const char *iso_path, int wide, const char *out_path)
 {
     SimVideo v = {.playback = p, .wide = wide};
     int width, height;
@@ -529,6 +531,7 @@ const char *render_video(Playback *p, int wide, const char *out_path)
     const char *err = panel_init(&v.panel, p->inputs, p->verified);
     if (!err) err = offscreen_start(&v.renderer, &v.offscreen, width, height);
     if (!err) err = renderer_stage(&v.renderer, &p->session.stage);
+    if (!err) renderer_load_stick(&v.renderer, iso_path);
     if (!err) err = video_encode(width, height, p->verified, draw_sim_frame, &v, out_path);
     renderer_free(&v.renderer);
     offscreen_free(&v.offscreen);
