@@ -13,6 +13,7 @@ typedef struct {
     int height;
     VideoDraw draw;
     void *data;
+    int stick_size;
 } VideoPanel;
 
 const char *video_record(const char *iso_path, const Replay *replay, const RecoveredFrame *inputs, int count,

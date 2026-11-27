@@ -7,6 +7,7 @@
 #include "playback.h"
 #include "offscreen.h"
 #include "panel.h"
+#include "stick_overlay.h"
 
 typedef struct {
     Vec *vertices;
@@ -26,12 +27,17 @@ typedef struct {
     sgl_pipeline scene;
     sgl_pipeline overlay;
     sdtx_context hud;
+    StickOverlay *stick;
+    sg_image stick_image;
+    sg_view stick_view;
+    sg_sampler stick_sampler;
 } Renderer;
 
 #define RENDER_BASE_VERTICES 262144
 
 const char *renderer_init(Renderer *renderer, sg_environment environment);
 const char *renderer_stage(Renderer *renderer, const Stage *stage);
+void renderer_load_stick(Renderer *renderer, const char *iso_path);
 void renderer_present(Renderer *renderer);
 void renderer_free(Renderer *renderer);
 const char *render_video(Playback *playback, int wide, const char *out_path);
@@ -43,6 +49,7 @@ typedef struct {
     Renderer renderer;
     Offscreen offscreen;
     Panel panel;
+    StickOverlay *stick;
     const char *label;
     int tall;
     int width;

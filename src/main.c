@@ -320,7 +320,8 @@ static const char *record_panel(const char *iso_path, Playback *p, int wide, int
     PanelVideo video;
     const char *err = panel_video_init(&video, wide, p->replay.label, p->inputs, p->verified);
     if (err) return err;
-    VideoPanel panel = {video.width, video.height, panel_video_frame, &video};
+    if (source == SOURCE_DOLPHIN) video.stick = stick_overlay_load(iso_path);
+    VideoPanel panel = {video.width, video.height, panel_video_frame, &video, video.stick ? STICK_OVERLAY_SIZE : 0};
     if (source == SOURCE_INPUTS) {
         err = video_encode(panel.width, panel.height, p->verified, panel.draw, panel.data, out_path);
     } else {

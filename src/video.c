@@ -26,6 +26,7 @@
 #endif
 
 #include "bytes.h"
+#include "stick_overlay.h"
 #include "video.h"
 
 #ifdef _WIN32
@@ -617,25 +618,40 @@ static const char *encode(const Job *job, const char *dump, const char *dsp, con
 {
     int frames = ready_frames + count + TAIL_FRAMES;
     int width = job->panel->width, height = job->panel->height;
-    const char *layout = wide ? "scale=1440:1080:flags=lanczos,pad=1920:1080:480:0:black[g];[g][o]overlay=0:0"
-                              : "scale=640:480:flags=lanczos,pad=640:740:0:0:black[g];[g][o]overlay=0:480";
+    int stick = job->panel->stick_size;
+    const char *layout = wide ? "scale=1440:1080:flags=lanczos,pad=1920:1080:480:0:black"
+                              : "scale=640:480:flags=lanczos,pad=640:740:0:0:black";
+    char layers[512];
+    int panel_y = wide ? 0 : 480;
+    if (stick) {
+        int game_height = wide ? 1080 : 480;
+        int size = (stick * game_height / 1080) & ~1;
+        int x = (wide ? width : 0) + STICK_OVERLAY_X * game_height / 1080;
+        int y = game_height - (STICK_OVERLAY_BOTTOM * game_height / 1080) - size;
+        snprintf(layers, sizeof layers,
+                 ";[o]split[panel][stick];[panel]crop=%d:%d:0:0[p];[stick]crop=%d:%d:%d:0,scale=%d:%d:flags=area[s];"
+                 "[g][p]overlay=0:%d[with_panel];[with_panel][s]overlay=%d:%d,format=yuv420p[v]",
+                 width, height, stick, stick, width, size, size, panel_y, x, y);
+    } else {
+        snprintf(layers, sizeof layers, ";[g][o]overlay=0:%d,format=yuv420p[v]", panel_y);
+    }
     char ffmpeg_q[QUOTED_SIZE], dump_q[QUOTED_SIZE], dsp_q[QUOTED_SIZE], dtk_q[QUOTED_SIZE], out_q[QUOTED_SIZE];
     char command[8 * QUOTED_SIZE];
     ffmpeg_program(ffmpeg_q);
     if (!quote(dump_q, dump) || !quote(dsp_q, dsp) || !quote(dtk_q, dtk) || !quote(out_q, out_path))
         return "a path contains characters that can't be passed to ffmpeg";
     if (snprintf(command, sizeof command,
-                 "%s -loglevel error -y -i %s -f rawvideo -pix_fmt rgb0 -s %dx%d -r 60 -i - "
+                 "%s -loglevel error -y -i %s -f rawvideo -pix_fmt rgba -s %dx%d -r 60 -i - "
                  "-i %s -i %s "
                  "-filter_complex \"[1]settb=1/60,setpts=N,tpad=start=%d:start_mode=clone:stop=-1:stop_mode=clone[o];"
-                 "[0]select='gte(t\\,%.6f)',settb=1/60,setpts=N,%s,format=yuv420p[v];"
+                 "[0]select='gte(t\\,%.6f)',settb=1/60,setpts=N,%s[g]%s;"
                  "[2][3]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.9,atrim=start=%.6f,asetpts=PTS-STARTPTS,"
                  "atempo=%.9f,apad,atrim=duration=%.6f[a]\" "
                  "-map [v] -map [a] -frames:v %d -r 60 -c:v libx264 -crf 18 -c:a aac -b:a 192k %s",
-                 ffmpeg_q, dump_q, width, height, dsp_q, dtk_q, ready_frames, start, layout, start, 60.0 / VI_RATE,
+                 ffmpeg_q, dump_q, width + stick, height, dsp_q, dtk_q, ready_frames, start, layout, layers, start, 60.0 / VI_RATE,
                  frames / 60.0, frames, out_q) >= (int)sizeof command)
         return "ffmpeg command is too long";
-    return encode_frames(command, width, height, count, job->panel->draw, job->panel->data, out_path);
+    return encode_frames(command, width + stick, height, count, job->panel->draw, job->panel->data, out_path);
 }
 
 static const char *record(const Job *job, const RecoveredFrame *inputs, int count, int ready_frames, int wide,

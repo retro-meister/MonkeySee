@@ -92,6 +92,7 @@ static void open_replay(Viewer *v, int index)
         return;
     }
     browser_set_result(&v->browser, index, p->verified, input_jitter(p->inputs, p->verified));
+    renderer_load_stick(&v->renderer, v->library->discs.path[r->game]);
     v->current = index;
     v->hold = 0;
     set_status(v, NULL);
