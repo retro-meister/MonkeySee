@@ -1,0 +1,7 @@
+#ifndef MONKEYSEE_APP_ICON_H
+#define MONKEYSEE_APP_ICON_H
+
+static const unsigned char monkeysee_icon_rgba[] = {
+@MONKEYSEE_ICON_BYTES@};
+
+#endif

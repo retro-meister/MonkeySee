@@ -13,6 +13,7 @@
 #include "sokol_glue.h"
 #include "viewer.h"
 #ifndef __EMSCRIPTEN__
+#include "app_icon.h"
 #include "export.h"
 #define VIEWER_EXPORT
 #endif
@@ -632,6 +633,7 @@ int viewer_run(Library *library, int open)
         .sample_count = 4,
         .high_dpi = true,
 #ifndef __EMSCRIPTEN__
+        .icon.images[0] = {.width = 128, .height = 128, .pixels = {monkeysee_icon_rgba, sizeof monkeysee_icon_rgba}},
         .enable_dragndrop = true,
         .max_dropped_files = NATIVE_MAX_FILES,
         .max_dropped_file_path_length = LIBRARY_PATH_SIZE,
